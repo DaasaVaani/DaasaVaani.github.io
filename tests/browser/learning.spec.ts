@@ -153,13 +153,14 @@ test("complete Learning paging and filter retain true reader origin through Back
 });
 
 test("fixture reader assignment stays independent and Learning resolves its exact return destination", async ({ page }) => {
-  await page.goto("/#/item/fixture-one"); await expect(assignment(page)).toHaveValue("");
+  await serveLyrics(page);
+  await page.goto(`/#/lyrics/${lyricId(1)}`); await expect(assignment(page)).toHaveValue("");
   await expect.poll(async () => (await personalSnapshot(page)).tables.recentHistory[0]?.entries)
-    .toEqual([{ kind: "legacyVideo", videoId: "fixture-one" }]);
+    .toEqual([{ kind: "lyric", lyricId: lyricId(1) }]);
   await setLabel(page, "comfortableReciting");
   await nav(page, labels.learning).click();
   const card = region(page).getByRole("article");
-  await expect(card.locator("code")).toHaveText("fixture-one");
+  await expect(card.locator("code")).toHaveText(lyricId(1));
   await card.getByRole("link", { name: labels.open, exact: true }).click();
   await expect(assignment(page)).toHaveValue("comfortableReciting");
   await page.getByRole("link", { name: "← " + labels.learning, exact: true }).click();
@@ -169,10 +170,11 @@ test("fixture reader assignment stays independent and Learning resolves its exac
   await expect(card).toHaveCount(0);
   await expect(region(page).getByRole("heading", { level: 1 })).toBeFocused();
   expect((await personalSnapshot(page)).tables.learningLabels[0].entries)
-    .toEqual([{ kind: "legacyVideo", videoId: "fixture-one", label: "wantToLearn" }]);
+    .toEqual([{ kind: "lyric", lyricId: lyricId(1), label: "wantToLearn" }]);
 });
 
 test("actual IndexedDB quota failure preserves the entire personal snapshot and exposes no fabricated success", async ({ page }) => {
+  await serveLyrics(page);
   await page.addInitScript(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
@@ -183,7 +185,7 @@ test("actual IndexedDB quota failure preserves the entire personal snapshot and 
       return key === undefined ? put.call(this, value) : put.call(this, value, key);
     };
   });
-  await page.goto("/#/item/fixture-one"); await expect(assignment(page)).toBeEnabled();
+  await page.goto(`/#/lyrics/${lyricId(1)}`); await expect(assignment(page)).toBeEnabled();
   await expect.poll(async () => (await personalSnapshot(page)).tables.recentHistory[0]?.entries.length).toBe(1);
   const before = await personalSnapshot(page);
   await assignment(page).selectOption("wantToLearn");
@@ -195,12 +197,13 @@ test("actual IndexedDB quota failure preserves the entire personal snapshot and 
 });
 
 test("configured label capacity refuses only new assignments without trimming existing unresolved entries", async ({ page }) => {
+  await serveLyrics(page);
   await page.goto("/#/learning"); await expect(region(page)).toBeVisible();
   const entries: LearningLabelsV1["entries"] = Array.from({ length: maxLearningLabels }, (_, index) =>
     ({ kind: "legacyVideo", videoId: `synthetic-${index}`, label: "wantToLearn" }));
   await seed(page, entries);
   await expect(region(page).getByRole("article")).toHaveCount(config.lyricPreview.pageSize);
-  await page.goto("/#/item/fixture-one"); await expect(assignment(page)).toBeEnabled();
+  await page.goto(`/#/lyrics/${lyricId(1)}`); await expect(assignment(page)).toBeEnabled();
   await expect.poll(async () => (await personalSnapshot(page)).tables.recentHistory[0]?.entries.length).toBe(1);
   const before = await personalSnapshot(page);
   await assignment(page).selectOption("wantToLearn");
@@ -210,6 +213,7 @@ test("configured label capacity refuses only new assignments without trimming ex
 });
 
 test("captured learning fence rejects a transaction-observed revision change and rolls every write back", async ({ page }) => {
+  await serveLyrics(page);
   await page.addInitScript(() => {
     let control: Record<string, unknown> | undefined;
     window.addEventListener("synthetic-learning-fence", event => {
@@ -230,7 +234,7 @@ test("captured learning fence rejects a transaction-observed revision change and
       return tx;
     };
   });
-  await page.goto("/#/item/fixture-one"); await expect(assignment(page)).toBeEnabled();
+  await page.goto(`/#/lyrics/${lyricId(1)}`); await expect(assignment(page)).toBeEnabled();
   await expect.poll(async () => (await personalSnapshot(page)).tables.recentHistory[0]?.entries.length).toBe(1);
   const before = await personalSnapshot(page);
   await page.evaluate(control => window.dispatchEvent(new CustomEvent("synthetic-learning-fence", { detail: control })), before.tables.control[0]);

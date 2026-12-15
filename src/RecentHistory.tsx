@@ -48,7 +48,7 @@ export function RecentHistory({ labels, personal, publication, lyrics }: {
     <HistoryControls labels={labels} history={personal.history} epoch={personal.control.epoch} />
     <div className={styles.grid}>{personal.history.entries.map(reference => {
       const item = reference.kind === "lyric" ? lyrics?.summary(reference.lyricId) : publication?.summary(reference.videoId);
-      const pending = reference.kind === "lyric" ? !lyrics : !publication;
+      const pending = reference.kind === "lyric" && !lyrics;
       const path = reference.kind === "lyric" ? `/lyrics/${reference.lyricId}` : item ? `/item/${encodeURIComponent(reference.videoId)}` : undefined;
       return <article className={styles.card} key={referenceKey(reference)}>
         <p>{reference.kind === "lyric" ? labels.lyricReference : labels.legacyReference}</p>

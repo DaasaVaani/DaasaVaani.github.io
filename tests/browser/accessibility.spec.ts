@@ -95,7 +95,6 @@ for (const language of ["en", "kn"] as const) {
         page.getByRole("button", { name: labels[theme === "light" ? "dark" : "light"], exact: true }),
         page.getByRole("combobox", { name: labels.readingDensity, exact: true }),
         page.getByRole("textbox").first(),
-        page.getByRole("complementary").first(),
       ]) await contrast(element, "color", 4.5);
       for (const control of [
         page.getByRole("combobox", { name: labels.readingDensity, exact: true }), page.getByRole("textbox").first(),
@@ -126,18 +125,6 @@ for (const language of ["en", "kn"] as const) {
       })))).toEqual(literal);
       expect(await personalSnapshot(page)).toEqual(readState);
       expect(requests).toHaveLength(count);
-
-      await page.goto("/#/item/fixture-one");
-      const line = lyric.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true });
-      await expect(line).toHaveText("ರಾಮ ಕೃಷ್ಣ");
-      const lineId = await line.getAttribute("id");
-      if (!lineId) throw new Error("Missing synthetic selected-line identity");
-      await page.goto(`/#/item/fixture-one?line=${encodeURIComponent(lineId)}`);
-      await expect(line).toHaveAttribute("data-selected", "true");
-      await contrast(line, "color", 4.5);
-      await contrast(page.getByText(labels.canonical, { exact: true }), "color", 4.5);
-      await contrast(page.locator('[class*="muted"]:visible').first(), "color", 4.5);
-      await expect(line).toHaveText("ರಾಮ ಕೃಷ್ಣ");
       await expect(page.locator("html")).toHaveAttribute("lang", language);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     });

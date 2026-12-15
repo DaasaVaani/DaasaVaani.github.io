@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { serveLyrics } from "../lyric-browser";
 
 for (const example of [
   { name: "first supported regional Kannada preference", languages: ["fr-FR", "kn-IN", "en-US"], language: "fr-FR", expected: "kn" },
@@ -7,6 +8,7 @@ for (const example of [
   { name: "empty preference list uses the browser language", languages: [], language: "kn-IN", expected: "kn" },
 ]) {
   test(`first-use locale: ${example.name}; explicit override persists independently`, async ({ page }) => {
+    await serveLyrics(page);
     await page.addInitScript(value => {
       Object.defineProperty(navigator, "languages", { configurable: true, get: () => value.languages });
       Object.defineProperty(navigator, "language", { configurable: true, get: () => value.language });
@@ -26,6 +28,6 @@ for (const example of [
     await expect(page.getByRole("button", { name: "Dark", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("link", { name: "Library", exact: true }).last().click();
     await page.getByRole("article").first().getByRole("link", { name: "Read", exact: true }).click();
-    await expect(page.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
+    await expect(page.getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
   });
 }

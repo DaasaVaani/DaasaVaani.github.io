@@ -11,12 +11,12 @@ const awake = (page: Page) => page.getByRole("button", { name: labels.keepScreen
 const navigation = (page: Page) => page.getByRole("navigation", { name: labels.appName, exact: true });
 const layout = (page: Page) => page.locator("div[lang=kn] > p").evaluateAll(elements =>
   elements.map(element => [element.id, element.textContent, element.hasAttribute("data-layout"), element.innerHTML]));
-async function prepare(page: Page, fixture = false) {
+async function prepare(page: Page) {
   const requests = await serveLyrics(page);
   await page.goto("/#/settings");
   const history = page.getByRole("checkbox", { name: labels.recentHistoryEnabled, exact: true });
   await expect(history).toBeChecked(); await history.click(); await expect(history).not.toBeChecked();
-  await page.goto(fixture ? "/#/item/fixture-one" : `/#/lyrics/${lyricId(1)}`);
+  await page.goto(`/#/lyrics/${lyricId(1)}`);
   await expect(recite(page)).toBeVisible();
   return requests;
 }
@@ -44,13 +44,6 @@ test("focused canonical Recite preserves literal layout preferences personal sta
   expect(await personalSnapshot(page)).toEqual(before); expect(requests).toHaveLength(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await context.setOffline(false);
-});
-test("fixture Recite shares controls and preserves literal selected lines without fabricating personal state", async ({ page }) => {
-  await prepare(page, true); const original = await layout(page), before = await personalSnapshot(page);
-  await recite(page).click(); await expect(navigation(page)).toBeHidden();
-  expect(await layout(page)).toEqual(original);
-  await exit(page).click(); await expect(navigation(page)).toBeVisible();
-  expect(await personalSnapshot(page)).toEqual(before);
 });
 test("unsupported screen awake retains functional Kannada Recite and explicit exit without requesting support", async ({ page }) => {
   await page.addInitScript(() => { Object.defineProperty(navigator, "wakeLock", { configurable: true, value: undefined }); });

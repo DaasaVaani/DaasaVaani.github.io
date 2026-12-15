@@ -31,7 +31,7 @@ function AnotherLyric({ publication, labels, excludedId, reading = false }: {
         const chosen = publication.chooseAnother(excludedId);
         if (!chosen) { setError(labels.noAnotherLyric); return; }
         const state: unknown = location.state;
-        navigate(`/lyrics/${chosen.lyricId}`, { replace: reading, state: reading ? state : { browseFrom: "/lyrics" } });
+        navigate(`/lyrics/${chosen.lyricId}`, { replace: reading, state: reading ? state : { browseFrom: "/" } });
       } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     }}>{labels.showAnotherLyric}</button>
     {!available && <p role="status">{labels.noAnotherLyric}</p>}
@@ -47,7 +47,7 @@ function LyricReader({ publication, labels, personal, preferences, change, toggl
   const location = useLocation(), navigate = useNavigate();
   const state: unknown = location.state;
   const origin = state !== null && typeof state === "object" && "browseFrom" in state ? state.browseFrom : undefined;
-  const fromBrowsing = origin === "/lyrics" || origin === "/lists" || origin === "/favorites" || origin === "/recent" || origin === "/learning";
+  const fromBrowsing = origin === "/" || origin === "/lyrics" || origin === "/lists" || origin === "/favorites" || origin === "/recent" || origin === "/learning";
   const [loaded, setLoaded] = useState<LyricItem>();
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [cancelled, setCancelled] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -85,12 +85,12 @@ function LyricReader({ publication, labels, personal, preferences, change, toggl
   }, [item, opened, readingEpoch, id]);
   return <section className={styles.reader}>
     {item && error && <p role="alert" className={styles.error}>{labels.error}: {error}</p>}
-    <Link to={fromBrowsing ? origin : "/lyrics"} className={styles.back} onClick={event => {
+    <Link to={fromBrowsing ? origin : "/"} className={styles.back} onClick={event => {
       if (fromBrowsing && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         event.preventDefault(); navigate(-1);
       }
     }}>← {origin === "/lists" ? labels.backToList : origin === "/favorites" ? labels.favorites
-      : origin === "/recent" ? labels.recentHistory : origin === "/learning" ? labels.learning : labels.lyricBack}</Link>
+      : origin === "/recent" ? labels.recentHistory : origin === "/learning" ? labels.learning : labels.back}</Link>
     {!known ? <p role="alert">{labels.lyricsUnavailable}</p> : !item ? <>
       {error ? <p role="alert" className={styles.error}>{labels.error}: {error}</p>
         : <p role="status">{cancelled ? labels.loadingCancelled : labels.loading}</p>}
@@ -131,11 +131,13 @@ export function ReferenceFavorites({ labels, personal, publication, legacyPublic
   }, [personal.personal?.favorites]);
   const favorites = personal.personal?.favorites ?? [];
   const groups = [
-    { kind: "lyric", label: labels.ownerLyrics, pending: !publication, entries: favorites.filter(reference => reference.kind === "lyric") },
-    { kind: "legacyVideo", label: labels.legacyReference, pending: !legacyPublication,
+    { kind: "lyric", label: labels.library, pending: !publication, entries: favorites.filter(reference => reference.kind === "lyric") },
+    { kind: "legacyVideo", label: labels.legacyReference, pending: false,
       entries: favorites.filter(reference => reference.kind === "legacyVideo" && !legacyPublication?.summary(reference.videoId)) },
   ].filter(group => group.entries.length);
-  return <div hidden={location.pathname !== "/favorites"}>{groups.map((group, index) => {
+  return <div hidden={location.pathname !== "/favorites"}>
+    <h1 id="favorites-title" tabIndex={-1}>{labels.favorites}</h1>
+    {!groups.length && <p role="status">{labels.emptyFavorites}</p>}{groups.map((group, index) => {
     const entries = group.kind === "lyric" ? group.entries.filter(reference => reference.kind === "lyric" &&
       (!paging.query || publication?.summary(reference.lyricId)?.title.includes(paging.query))) : group.entries;
     const shown = group.kind === "lyric" ? entries.slice(0, paging.limit) : entries;
@@ -170,8 +172,8 @@ export function Lyrics({ labels, publication, onPrepared, personal, preferences,
   opened: (reference: PersonalReference, epoch: string | undefined) => void;
 }) {
   const location = useLocation();
-  const active = /^\/lyrics(?:\/|$)/u.test(location.pathname);
-  const catalogActive = /^\/lyrics\/?$/u.test(location.pathname);
+  const active = /^\/(?:$|lyrics(?:\/|$))/u.test(location.pathname);
+  const catalogActive = /^\/(?:lyrics\/?)?$/u.test(location.pathname);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [cancelled, setCancelled] = useState(false), [attempt, setAttempt] = useState(0);
   const paging = useLyricPaging("lyric-read");
@@ -202,7 +204,7 @@ export function Lyrics({ labels, publication, onPrepared, personal, preferences,
   return <section hidden={!active}>
     <aside className={styles.notice}><p>{labels.lyricPreviewNotice}</p><p>{labels.lyricOnlineLimits}</p></aside>
     {!publication && <section className={styles.reader}>
-      <h1>{labels.ownerLyrics}</h1>
+      <h1>{labels.library}</h1>
       {error && <p className={styles.error} role="alert">{labels.error}: {error}</p>}
       {!error && <p role="status">{cancelled ? labels.loadingCancelled : labels.loading}</p>}
       {busy ? <button onClick={() => {
@@ -211,21 +213,22 @@ export function Lyrics({ labels, publication, onPrepared, personal, preferences,
     </section>}
     {publication && <>
       <div hidden={!catalogActive}>
-        <section className={styles.hero}><h1>{labels.ownerLyrics}<span className={styles.count}>{publication.catalog.length}</span></h1>
+        <section className={styles.hero}><h1>{labels.library}<span className={styles.count}>{publication.catalog.length}</span></h1>
           <label>{labels.lyricTitleFilter}<input type="search" value={paging.query} onChange={event => paging.setQuery(event.target.value)} /></label>
           <AnotherLyric publication={publication} labels={labels}
             excludedId={lastOpened.current?.publication === publication ? lastOpened.current.lyricId : undefined} />
         </section>
-        <section id={paging.resultsId} className={styles.grid} aria-label={labels.ownerLyrics}>
+        <section id={paging.resultsId} className={styles.grid} aria-label={labels.library}>
           {shown.map(entry => <article className={styles.card} key={entry.lyricId}>
             <h2 lang="kn">{entry.title}</h2><Link id={paging.readId(entry.lyricId)} className={styles.readLink}
-              to={`/lyrics/${entry.lyricId}`} state={{ browseFrom: "/lyrics" }}>{labels.open}</Link>
+              to={`/lyrics/${entry.lyricId}`} state={{ browseFrom: "/" }}>{labels.open}</Link>
           </article>)}
         </section>
         {!entries.length && <p role="status">{labels.noResults}</p>}
         <LyricPagination count={entries.length} nextId={entries[shown.length]?.lyricId} paging={paging} labels={labels} />
       </div>
       <Routes>
+        <Route path="/" element={null} />
         <Route path="/lyrics" element={null} />
         <Route path="/lyrics/:id" element={<LyricReader publication={publication} labels={labels} personal={personal} preferences={preferences} change={change} toggle={toggle} opened={rememberOpened} />} />
         <Route path="/lyrics/*" element={<p role="alert">{labels.unknownRoute}</p>} />

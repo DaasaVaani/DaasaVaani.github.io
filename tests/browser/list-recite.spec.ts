@@ -71,17 +71,11 @@ test("ordered mixed occurrences never deduplicate skip wrap or change unrelated 
     expect(await body(page).locator("span").last().textContent()).toBe(raw);
     await expect(body(page).locator("b")).toHaveCount(0);
   }
-  for (const value of [5, 6]) {
+  for (const value of [5, 6, 7, 8]) {
     await next(page).click(); await position(page, value, 8);
     await expect(body(page).getByText(labels.lyricsUnavailable, { exact: true })).toBeVisible();
     await expect(body(page).locator("div[lang=kn]")).toHaveCount(0);
   }
-  await next(page).click(); await position(page, 7, 8);
-  await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(2);
-  const fixtureLayout = await layout(page);
-  await next(page).click(); await position(page, 8, 8);
-  await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(2);
-  expect(await layout(page)).toEqual(fixtureLayout);
   await expect(next(page)).toBeDisabled(); await expect(page.getByText(labels.recitationEnd, { exact: true })).toBeVisible();
   await context.setOffline(true);
   for (let value = 7; value >= 1; value--) { await previous(page).click(); await position(page, value, 8); }
@@ -114,7 +108,7 @@ test("public lyric links follow the exact canonical occurrence and stay absent f
   await next(page).click(); await position(page, 3, 4);
   await expect(field).toHaveCount(0);
   await next(page).click(); await position(page, 4, 4);
-  await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(2);
+  await expect(body(page).getByText(labels.lyricsUnavailable, { exact: true })).toBeVisible();
   await expect(field).toHaveCount(0);
 });
 test("an empty saved list has no invented position or reading request and both boundaries are disabled", async ({ page }) => {
@@ -213,10 +207,10 @@ test("cancelled and late item responses never expose stale text or history while
   await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(4);
   expectPositionOnly(recorded, await personalSnapshot(page), 0, 2); expect(requests).toHaveLength(2);
   await next(page).click(); await next(page).click();
-  await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(2);
+  await expect(body(page).getByText(labels.lyricsUnavailable, { exact: true })).toBeVisible();
   await expect.poll(async () => (await personalSnapshot(page)).tables.recentHistory)
     .toEqual([{ id: "history", enabled: true, entries: [
-      { kind: "legacyVideo", videoId: "fixture-one" }, { kind: "lyric", lyricId: lyricId(1) },
+      { kind: "lyric", lyricId: lyricId(1) },
     ] }]);
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect((await personalSnapshot(page)).tables.lists).toEqual(before.tables.lists);
@@ -245,26 +239,33 @@ for (const mutation of ["rename", "delete"] as const) test(`an external list ${m
   } finally { await peer.close(); }
 });
 test("actual offline fixture reads reuse only already verified session content and unavailable downloads stay explicit and retryable", async ({ page, context }) => {
+  let offline = false;
+  const fixture = lyricFixture();
   await prepare(page, [
-    { kind: "legacyVideo", videoId: "fixture-one" }, { kind: "legacyVideo", videoId: "fixture-one" },
-    { kind: "legacyVideo", videoId: "fixture-two" },
-  ]);
+    { kind: "lyric", lyricId: lyricId(1) }, { kind: "lyric", lyricId: lyricId(1) },
+    { kind: "lyric", lyricId: lyricId(2) },
+  ], false, fixture);
+  const secondPath = fixture.manifest.catalog[1]!.item.path;
+  await page.route(new URL(secondPath, new URL(".", config.lyricPreview.descriptorUrl)).href, route =>
+    offline ? route.abort("internetdisconnected") : route.fallback());
   const before = await personalSnapshot(page);
-  await start(page).click(); await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(2);
+  await start(page).click(); await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(4);
   const original = await layout(page);
+  offline = true;
   await context.setOffline(true);
   await next(page).click(); await position(page, 2, 3);
-  await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(2);
+  await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(4);
   expect(await layout(page)).toEqual(original);
   await next(page).click(); await position(page, 3, 3);
   await expect(body(page).getByRole("alert")).toBeVisible();
   await expect(body(page).locator("div[lang=kn]")).toHaveCount(0);
-  await previous(page).click(); await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(2);
+  await previous(page).click(); await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(4);
   expect(await layout(page)).toEqual(original);
   await next(page).click(); await expect(body(page).getByRole("alert")).toBeVisible();
+  offline = false;
   await context.setOffline(false); await body(page).getByRole("button", { name: labels.retry, exact: true }).click();
-  await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(2);
-  expect(await layout(page)).not.toEqual(original);
+  await expect(body(page).locator("div[lang=kn] > p")).toHaveCount(4);
+  await expect(body(page).getByText("ಕನ್ನಡ synthetic 002", { exact: true })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   expectPositionOnly(before, await personalSnapshot(page), 2, 5);
 });

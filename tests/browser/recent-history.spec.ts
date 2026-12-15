@@ -14,7 +14,7 @@ async function expectHistory(page: Page, entries: PersonalReference[], enabled =
     .toEqual([{ id: "history", enabled, entries }]);
 }
 async function prepare(page: Page) {
-  await nav(page, labels.ownerLyrics).click();
+  await nav(page, labels.library).click();
   await expect(page.getByRole("article")).toHaveCount(2);
 }
 async function open(page: Page, index = 0) {
@@ -37,7 +37,7 @@ test("only successful explicit real and fixture reads record typed history; cata
   expect(await personalSnapshot(page)).toEqual(before);
   await open(page);
   await expectHistory(page, [lyric(1)]);
-  await page.getByRole("link", { name: "← " + labels.lyricBack, exact: true }).click();
+  await page.getByRole("link", { name: "← " + labels.back, exact: true }).click();
   await open(page, 1);
   await expectHistory(page, [lyric(2), lyric(1)]);
   await nav(page, labels.recentHistory).click();
@@ -55,12 +55,12 @@ test("only successful explicit real and fixture reads record typed history; cata
     buffer: gzipSync(JSON.stringify({ format: "daasavaani-list", formatVersion: 2, name: "No history from preview", entries: [lyric(1)] })) });
   await expect(page.getByRole("heading", { name: "No history from preview", exact: true })).toBeVisible();
   expect(await personalSnapshot(page)).toEqual(current);
-  await page.goto("/#/item/fixture-one");
-  await expect(page.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
-  const expected: PersonalReference[] = [{ kind: "legacyVideo", videoId: "fixture-one" }, lyric(2), lyric(1)];
+  await page.goto(`/#/lyrics/${lyricId(1)}`);
+  await expect(page.getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
+  const expected: PersonalReference[] = [lyric(1), lyric(2)];
   await expectHistory(page, expected);
   const successful = await personalSnapshot(page);
-  await page.goto("/#/item/unknown-synthetic-reference");
+  await page.goto("/#/lyrics/00000000-0000-4000-8000-000000000000");
   await expect(page.getByRole("alert")).toBeVisible();
   expect(await personalSnapshot(page)).toEqual(successful);
   await page.goto("/#/lyrics/" + lyricId(99));
@@ -90,7 +90,7 @@ test("disable restart clear and re-enable preserve unrelated state and do not re
     const off = await personalSnapshot(peer);
     await peer.reload(); await expect(recording).not.toBeChecked();
     expect(await personalSnapshot(peer)).toEqual(off);
-    await page.getByRole("link", { name: "← " + labels.lyricBack, exact: true }).click();
+    await page.getByRole("link", { name: "← " + labels.back, exact: true }).click();
     await open(page, 1);
     await settled(page); expect(await personalSnapshot(page)).toEqual(off);
     await peer.getByRole("button", { name: labels.clearRecentHistory, exact: true }).click();
@@ -106,7 +106,7 @@ test("disable restart clear and re-enable preserve unrelated state and do not re
       throw new Error("Missing verified personal revision");
     }
     expect(cleared.tables.control).toMatchObject([{ revision: header.revision + 3 }]);
-    await page.getByRole("link", { name: "← " + labels.lyricBack, exact: true }).click();
+    await page.getByRole("link", { name: "← " + labels.back, exact: true }).click();
     await open(page);
     await expectHistory(page, [lyric(1)]);
     expect(requests).toHaveLength(4);
@@ -121,7 +121,7 @@ test("history commit never steals focus from another control or a new route", as
   await expect(recording).toBeChecked();
   const changeAndMove = (navigate: boolean) => recording.evaluate((input, leave) => {
     if (!(input instanceof HTMLInputElement)) throw new Error("Missing recording control");
-    const destination = document.querySelector<HTMLAnchorElement>('nav a[href="#/lyrics"]');
+    const destination = document.querySelector<HTMLAnchorElement>('nav a[href="#/"]');
     if (!destination) throw new Error("Missing lyric navigation");
     input.click();
     if (leave) destination.click(); else destination.focus();
@@ -129,10 +129,10 @@ test("history commit never steals focus from another control or a new route", as
   await changeAndMove(false);
   await expectHistory(page, [], false);
   await settled(page);
-  await expect(nav(page, labels.ownerLyrics)).toBeFocused();
+  await expect(nav(page, labels.library)).toBeFocused();
   await changeAndMove(true);
   await expectHistory(page, []);
-  await expect(page.getByRole("region", { name: labels.ownerLyrics, exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: labels.library, exact: true })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(2);
   await settled(page);
   await expect(page.getByRole("main")).toBeFocused();
@@ -160,7 +160,7 @@ test("history quota failure is explicit and atomic without hiding verified readi
   await page.evaluate(() => Reflect.set(window, "failHistoryPut", false));
   await page.getByRole("button", { name: labels.retry, exact: true }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.getByRole("link", { name: "← " + labels.lyricBack, exact: true }).click();
+  await page.getByRole("link", { name: "← " + labels.back, exact: true }).click();
   await open(page);
   await expectHistory(page, [lyric(1)]);
   expect(requests).toHaveLength(3);

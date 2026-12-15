@@ -45,7 +45,7 @@ test("worker preview preserves ordered plain text, exports a file/link and opens
   await expect(page.getByRole("listitem")).toHaveCount(4);
   await expect(page.getByRole("listitem").nth(1)).toContainText("<b>Test only</b>");
   await expect(page.locator("main b")).toHaveCount(0);
-  expect(requests.filter(url => url.endsWith(".json.gz"))).toHaveLength(1);
+  expect(requests.filter(url => url.endsWith(".json.gz"))).toHaveLength(0);
   expect(requests.some(url => url.includes("unknown_fixture") || url.includes("example.invalid"))).toBe(false);
   expect(await records(page)).toEqual(before);
   await page.getByRole("button", { name: "Download list file", exact: true }).click();
@@ -109,9 +109,10 @@ test("cancelling a pending worker terminates it without saving a preview", async
   await restoreWorker();
 });
 test("list preview remains usable when the library endpoint is unavailable", async ({ page }) => {
-  await page.route("**/demo/latest.json", route => route.abort());
-  await page.goto("/#/settings");
+  await page.route("https://daasavaani.github.io/library/lyrics/**", route => route.abort());
+  await page.goto("/");
   await expect(page.getByRole("alert")).toBeVisible();
+  await page.goto("/#/settings");
   const before = await records(page);
   await page.getByLabel("Choose a list file").setInputFiles(file(gzipSync(JSON.stringify(snapshot))));
   await expect(page.getByRole("heading", { level: 3 })).toContainText("Synthetic");

@@ -61,12 +61,12 @@ test("real Favorites have independent complete title paging and preserve context
   }, { databaseName: config.databaseName, ids: fixture.manifest.catalog.map(entry => entry.lyricId), readingDefaults });
   await page.reload();
   await page.getByRole("link", { name: labels.favorites, exact: true }).click();
-  const favorites = page.getByRole("region", { name: labels.ownerLyrics, exact: true });
+  const favorites = page.getByRole("region", { name: labels.library, exact: true });
   await expect(favorites.getByRole("article")).toHaveCount(config.lyricPreview.pageSize);
   await expect(favorites.getByRole("searchbox")).toHaveCount(0);
   const before = await personalSnapshot(page);
   expect(requests).toHaveLength(0);
-  await page.getByRole("link", { name: labels.ownerLyrics, exact: true }).click();
+  await page.getByRole("link", { name: labels.library, exact: true }).click();
   await expect(page.getByRole("searchbox", { name: labels.lyricTitleFilter, exact: true })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(config.lyricPreview.pageSize);
   expect(requests).toHaveLength(2);
@@ -106,7 +106,7 @@ test("explicit real favorites and repeated reader-to-list saves persist without 
   await create.getByLabel(labels.listName, { exact: true }).fill("Synthetic real reader");
   await create.getByRole("button", { name: labels.createList, exact: true }).click();
   await expect(page.getByRole("list", { name: labels.lists, exact: true }).getByRole("button", { name: "Synthetic real reader", exact: true })).toBeVisible();
-  await page.getByRole("link", { name: labels.ownerLyrics, exact: true }).click();
+  await page.getByRole("link", { name: labels.library, exact: true }).click();
   await page.getByRole("article").first().getByRole("link", { name: labels.open, exact: true }).click();
   await page.getByRole("button", { name: labels.addFavorite, exact: true }).click();
   await expect(page.getByRole("button", { name: labels.removeFavorite, exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -128,7 +128,7 @@ test("explicit real favorites and repeated reader-to-list saves persist without 
   expect(JSON.stringify(saved.tables.lists)).not.toContain("fallback");
   const prepared = [...requests];
   await page.getByRole("link", { name: labels.favorites, exact: true }).click();
-  const favorites = page.getByRole("region", { name: labels.ownerLyrics, exact: true });
+  const favorites = page.getByRole("region", { name: labels.library, exact: true });
   await expect(favorites.getByRole("article")).toHaveCount(1);
   await expect(page.getByText(labels.emptyFavorites, { exact: true })).toHaveCount(0);
   const read = favorites.getByRole("link", { name: labels.open, exact: true });
@@ -179,7 +179,7 @@ test("repeated reader additions wait for their own committed list snapshot befor
   await create.getByLabel(labels.listName, { exact: true }).fill(name);
   await create.getByRole("button", { name: labels.createList, exact: true }).click();
   await expect(page.getByRole("list", { name: labels.lists, exact: true }).getByRole("button", { name, exact: true })).toBeVisible();
-  await page.getByRole("link", { name: labels.ownerLyrics, exact: true }).click();
+  await page.getByRole("link", { name: labels.library, exact: true }).click();
   await page.getByRole("article").first().getByRole("link", { name: labels.open, exact: true }).click();
   await expect(page.locator("div[lang=kn] > p")).toHaveCount(4);
   const region = page.getByRole("region", { name: labels.addToList, exact: true });
@@ -267,7 +267,7 @@ test("online browsing loads only metadata and exact selected text without person
   await expect(page.getByRole("button", { name: messages.en.languageName, exact: true })).toBeVisible();
   const before = await personalSnapshot(page);
   expect(requests).toHaveLength(0);
-  await page.getByRole("link", { name: labels.ownerLyrics, exact: true }).click();
+  await page.getByRole("link", { name: labels.library, exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(2);
   expect(requests).toEqual(["latest.json", fixture.descriptor.manifest.path]);
   await expect(page.getByText("Development demo", { exact: false })).toHaveCount(0);
@@ -313,15 +313,14 @@ test("complete title paging and reader Back/Forward retain exact query, focus an
   await expect(page.getByRole("article")).toHaveCount(count);
   await page.goForward();
   await expect(page.locator("div[lang=kn] > p")).toHaveCount(4);
-  await page.getByRole("link", { name: labels.lyricBack, exact: false }).click();
+  await page.getByRole("link", { name: labels.back, exact: false }).click();
   await expect(read).toBeFocused();
   expect(requests).toEqual(readRequests);
 });
-test("corrupt requested lyrics never expose partial text and retry without refetching the catalog or unavailable fixtures", async ({ page }) => {
+test("corrupt requested lyrics never expose partial text and retry without refetching the catalog", async ({ page }) => {
   let corrupt = true;
   const requests = await serve(page, lyricFixture(), () => corrupt);
-  await page.route("**/demo/latest.json", route => route.fulfill({ status: 503, body: "Unavailable" }));
-  await page.goto("/#/lyrics");
+  await page.goto("/");
   await expect(page.getByRole("article")).toHaveCount(2);
   expect(requests).toHaveLength(2);
   await page.getByRole("article").first().getByRole("link", { name: labels.open, exact: true }).click();
@@ -358,7 +357,7 @@ test("catalog errors remain explicit with no partial cards or personal writes un
   await page.goto("/#/settings");
   await expect(page.getByRole("heading", { name: labels.settings, exact: true })).toBeVisible();
   const before = await personalSnapshot(page);
-  await page.getByRole("link", { name: labels.ownerLyrics, exact: true }).click();
+  await page.getByRole("link", { name: labels.library, exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("HTTP 503");
   await expect(page.getByRole("article")).toHaveCount(0);
   await expect(page.getByText(labels.noResults, { exact: true })).toHaveCount(0);
@@ -378,7 +377,7 @@ test("cancelling an individual read never records history and retry fetches only
   const recording = page.getByRole("checkbox", { name: labels.recentHistoryEnabled, exact: true });
   await expect(recording).not.toBeChecked(); await recording.click(); await expect(recording).toBeChecked();
   const before = await personalSnapshot(page);
-  await page.getByRole("link", { name: labels.ownerLyrics, exact: true }).click();
+  await page.getByRole("link", { name: labels.library, exact: true }).click();
   await page.getByRole("article").first().getByRole("link", { name: labels.open, exact: true }).click();
   await page.getByRole("button", { name: labels.cancel, exact: true }).click();
   await expect.poll(() => page.evaluate(() => Reflect.get(window, "lyricDownloadAborted"))).toBe(true);
@@ -405,7 +404,7 @@ test("unknown lyric IDs never infer matches and saved UI locale/theme do not alt
   await page.getByRole("button", { name: messages.kn.languageName, exact: true }).click();
   await page.getByRole("button", { name: messages.kn.warm, exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "warm");
-  await page.getByRole("link", { name: messages.kn.ownerLyrics, exact: true }).click();
+  await page.getByRole("link", { name: messages.kn.library, exact: true }).click();
   await page.getByRole("article").first().getByRole("link", { name: messages.kn.open, exact: true }).click();
   await expect(page.locator("div[lang=kn] > p").first()).toHaveText("ಕನ್ನಡ 😀  ");
   await page.reload();

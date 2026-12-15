@@ -18,7 +18,7 @@ export function ListEntryView({ entry, labels, publication, lyrics, readable = f
       {summary ? <>
         <p lang="kn">{summary.title}</p><p>{labels.referenceKnown}</p>
       </> : <p>{value.kind === "lyric" ? lyrics ? labels.lyricsUnavailable : labels.lyricCatalogPending
-        : publication ? labels.lyricsUnavailable : labels.referencePending}</p>}
+        : labels.lyricsUnavailable}</p>}
       {readable && (summary || value.kind === "lyric") && <Link
         to={value.kind === "lyric" ? `/lyrics/${value.lyricId}` : `/item/${encodeURIComponent(value.videoId)}`}
         state={{ browseFrom: "/lists" }} onClick={event => event.currentTarget.focus({ preventScroll: true })}>{labels.open}</Link>}

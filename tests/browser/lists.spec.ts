@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { strictYaml } from "../../shared/tools/generate-catalog.mjs";
 import { typedEntry, type ListSnapshot } from "../../src/list-transfer-types";
 import messages from "../../shared/generated/web/ui.json" with { type: "json" };
-import { readingDefaults } from "../lyric-browser";
+import { readingDefaults, serveLyrics } from "../lyric-browser";
+import { lyricId } from "../lyric-fixture";
 import { replaceWorkerScript } from "../worker-script";
 
 const web = strictYaml(readFileSync(new URL("../../settings/web.yml", import.meta.url), "utf8"));
@@ -352,6 +353,7 @@ test("explicit lyric editing and placeholder replacement retain occurrence ident
   expect(await records(page)).toEqual(replaced);
 });
 test("appearance follows device changes only when chosen and preserves every personal table without automatic writes", async ({ page }) => {
+  await serveLyrics(page);
   await page.emulateMedia({ colorScheme: "dark" }); await page.goto("/#/settings");
   const root = page.locator("html");
   await expect(root).toHaveAttribute("data-theme", "light");
@@ -376,8 +378,8 @@ test("appearance follows device changes only when chosen and preserves every per
   await page.reload(); await expect(root).toHaveAttribute("data-theme", "warm");
   await page.getByRole("button", { name: "ಕನ್ನಡ", exact: true }).click();
   await expect(root).toHaveAttribute("lang", "kn"); await expect(root).toHaveAttribute("data-theme", "warm");
-  await page.goto("/#/item/fixture-one");
-  await expect(page.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
+  await page.goto(`/#/lyrics/${lyricId(1)}`);
+  await expect(page.getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
   await expect(root).toHaveAttribute("data-theme", "warm");
 });
 test("v2 migration retains every favorite list and occurrence while fencing old revisions before new appearance writes", async ({ page }) => {
@@ -441,7 +443,7 @@ test("confirmed import persists plain text and repeated independent occurrences 
   await page.getByRole("list", { name: "Lists", exact: true }).getByRole("button", { name: snapshot.name, exact: true }).click();
   await expect(page.locator("main ol > li")).toHaveCount(3);
   await expect(page.locator("main ol > li").nth(1).locator(":scope > span").nth(1)).toHaveText("<b>Plain text</b>");
-  await expect(page.getByText("Lyrics unavailable in DaasaVaani.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Lyrics unavailable in DaasaVaani.", { exact: true }).first()).toBeVisible();
   await page.reload();
   await expect(page.getByRole("list", { name: "Lists", exact: true }).getByRole("button", { name: snapshot.name, exact: true })).toBeVisible();
   expect(await records(page)).toEqual(saved);
@@ -669,63 +671,70 @@ test("same-document open-path export navigation decodes the current route, not a
   expect(await records(page)).toEqual(before);
 });
 test("available catalog resolves only exact known references without lyric requests or personal writes", async ({ page }) => {
+  await serveLyrics(page);
   const requests: string[] = [];
-  page.on("request", request => { if (request.url().endsWith(".json.gz")) requests.push(request.url()); });
-  const value: ListSnapshot = { ...snapshot, name: "Synthetic catalog details", entries: [
-    { kind: "item", videoId: "fixture-one", fallback: "  User label, not a title  " },
-    { kind: "item", videoId: "unknown_fixture", fallback: "<b>Still unknown</b>" },
-    { kind: "placeholder", text: "fixture-one" }, { kind: "item", videoId: "fixture-one" },
+  page.on("request", request => { if (request.url().includes("/library/lyrics/")) requests.push(request.url()); });
+  await page.goto("/");
+  await expect(page.getByRole("article")).toHaveCount(2);
+  const value: ListSnapshot = { ...snapshot, formatVersion: 2, name: "Synthetic catalog details", entries: [
+    { kind: "lyric", lyricId: lyricId(1), fallback: "  User label, not a title  " },
+    { kind: "legacyVideo", videoId: "unknown_fixture", fallback: "<b>Still unknown</b>" },
+    { kind: "placeholder", text: "fixture-one" }, { kind: "lyric", lyricId: lyricId(1) },
   ] };
   await upload(page, value);
   const preview = page.getByRole("region", { name: "List snapshot preview", exact: true });
   await expect(preview.getByText("In the available catalog. Offline readiness is not established.", { exact: true })).toHaveCount(2);
-  await expect(preview.getByText("ಕನ್ನಡ ಓದು — ಪರೀಕ್ಷೆ ೧", { exact: true })).toHaveCount(2);
+  await expect(preview.getByText("ಕನ್ನಡ synthetic 001", { exact: true })).toHaveCount(2);
   await expect(preview.getByText("Lyrics unavailable in DaasaVaani.", { exact: true })).toHaveCount(2);
   await expect(preview.getByRole("link", { name: "Read", exact: true })).toHaveCount(0);
   await expect(page.locator("main b")).toHaveCount(0);
-  const before = await records(page); expect(requests).toHaveLength(1);
+  const before = await records(page); expect(requests).toHaveLength(2);
   await page.getByRole("button", { name: "Create snapshot link", exact: true }).click();
   await expect(page.locator("input[readonly]")).toBeVisible();
-  expect(await records(page)).toEqual(before); expect(requests).toHaveLength(1);
+  expect(await records(page)).toEqual(before); expect(requests).toHaveLength(2);
   await page.getByRole("button", { name: "Save to My Library", exact: true }).click();
   await page.getByRole("link", { name: "View saved lists", exact: true }).click();
   await page.getByRole("list", { name: "Lists", exact: true }).getByRole("button", { name: value.name, exact: true }).click();
   const rows = page.locator("main ol > li");
   await expect(rows).toHaveCount(4); await expect(rows.nth(1).getByRole("link")).toHaveCount(0);
   await expect(rows.nth(2).getByRole("link")).toHaveCount(0);
-  expect(requests).toHaveLength(1);
-  await rows.first().getByRole("link", { name: "Read", exact: true }).click();
-  await expect(page.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
   expect(requests).toHaveLength(2);
+  await rows.first().getByRole("link", { name: "Read", exact: true }).click();
+  await expect(page.getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
+  expect(requests).toHaveLength(3);
   const saved = await records(page);
   expect(saved.values.lists).toMatchObject([{ entries: value.entries.map(typedEntry) }]);
-  expect(JSON.stringify(saved.values.lists)).not.toContain("ಕನ್ನಡ ಓದು");
+  expect(JSON.stringify(saved.values.lists)).not.toContain("ಕನ್ನಡ synthetic");
   expect(saved.values.personal).toEqual(before.values.personal);
 });
 test("unavailable catalog reports pending resolution until explicit retry without rewriting the supplied list", async ({ page }) => {
-  await page.route("**/demo/latest.json", route => route.abort());
-  const value: ListSnapshot = { ...snapshot, name: "Synthetic pending details", entries: [
-    { kind: "item", videoId: "fixture-one" }, { kind: "item", videoId: "unknown_fixture" },
+  await page.route("https://daasavaani.github.io/library/lyrics/**", route => route.abort());
+  const value: ListSnapshot = { ...snapshot, formatVersion: 2, name: "Synthetic pending details", entries: [
+    { kind: "lyric", lyricId: lyricId(1) }, { kind: "lyric", lyricId: lyricId(99) },
     { kind: "placeholder", text: "<b>Unchanged</b>" },
   ] };
   await upload(page, value);
   const preview = page.getByRole("region", { name: "List snapshot preview", exact: true });
-  await expect(preview.getByText("Library details are not yet resolved.", { exact: false })).toHaveCount(2);
+  await expect(preview.getByText("Prepare the reading library to resolve lyric references.", { exact: false })).toHaveCount(2);
   await expect(preview.getByText("Lyrics unavailable in DaasaVaani.", { exact: true })).toHaveCount(1);
   const before = await records(page);
-  await page.unroute("**/demo/latest.json");
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await page.unroute("https://daasavaani.github.io/library/lyrics/**");
+  await serveLyrics(page);
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await upload(page, value);
   await expect(preview.getByText("In the available catalog.", { exact: false })).toHaveCount(1);
-  await expect(preview.getByText("Library details are not yet resolved.", { exact: false })).toHaveCount(0);
+  await expect(preview.getByText("Prepare the reading library to resolve lyric references.", { exact: false })).toHaveCount(0);
   await expect(preview.getByText("Lyrics unavailable in DaasaVaani.", { exact: true })).toHaveCount(2);
   expect(await records(page)).toEqual(before);
   await expect(page.locator("main b")).toHaveCount(0);
 });
 test("list-origin reading and return retain chosen list, unsaved editor name, scroll and exact occurrence focus", async ({ page }) => {
+  await serveLyrics(page);
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
-  const value: ListSnapshot = { ...snapshot, name: "Synthetic reading context", entries: [
+  const value: ListSnapshot = { ...snapshot, formatVersion: 2, name: "Synthetic reading context", entries: [
     ...Array.from({ length: 12 }, (_, index) => ({ kind: "placeholder" as const, text: `Synthetic pause ${index}` })),
-    { kind: "item", videoId: "fixture-one" },
+    { kind: "lyric", lyricId: lyricId(1) },
   ] };
   await upload(page, value); await page.getByRole("button", { name: "Save to My Library", exact: true }).click();
   await page.getByRole("link", { name: "View saved lists", exact: true }).click();
@@ -737,7 +746,7 @@ test("list-origin reading and return retain chosen list, unsaved editor name, sc
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
   const position = await page.evaluate(() => scrollY), before = await records(page);
   await read.press("Enter");
-  await expect(page.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
+  await expect(page.getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Back to list", exact: false }).click();
   await expect(rename).toHaveValue("Unsaved list name"); await expect(read).toBeFocused();
   await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(position, 0);
@@ -747,19 +756,20 @@ test("list-origin reading and return retain chosen list, unsaved editor name, sc
   }
   expect(after).toEqual({ ...before, values: { ...before.values,
     control: [{ ...header, revision: header.revision + 1 }],
-    recentHistory: [{ id: "history", enabled: true, entries: [{ kind: "legacyVideo", videoId: "fixture-one" }] }],
+    recentHistory: [{ id: "history", enabled: true, entries: [{ kind: "lyric", lyricId: lyricId(1) }] }],
   } });
   await page.goForward();
-  await expect(page.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
+  await expect(page.getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
   await page.goBack();
   await expect(rename).toHaveValue("Unsaved list name"); await expect(read).toBeFocused();
   expect(await records(page)).toEqual(after);
 });
 test("reader adds repeated independent references only after explicit list selection and never copies catalog titles", async ({ page }) => {
+  await serveLyrics(page);
   await page.goto("/#/lists"); await create(page, "Reader target");
   await expect(page.getByRole("list", { name: "Lists", exact: true }).getByRole("button", { name: "Reader target", exact: true })).toBeVisible();
-  await page.goto("/#/item/fixture-one");
-  await expect(page.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
+  await page.goto(`/#/lyrics/${lyricId(1)}`);
+  await expect(page.getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
   const form = page.getByRole("form", { name: "Add to a saved list", exact: true });
   const choice = form.getByLabel("Choose a saved list", { exact: true });
   const option = await choice.getByRole("option", { name: /^Reader target · / }).getAttribute("value");
@@ -773,17 +783,18 @@ test("reader adds repeated independent references only after explicit list selec
   await form.getByRole("button", { name: "Add this occurrence", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("A new independent occurrence was added to the selected list.");
   const saved = await records(page);
-  expect(saved.values.lists).toMatchObject([{ entries: [{ kind: "legacyVideo", videoId: "fixture-one" }, { kind: "legacyVideo", videoId: "fixture-one" }] }]);
+  expect(saved.values.lists).toMatchObject([{ entries: [{ kind: "lyric", lyricId: lyricId(1) }, { kind: "lyric", lyricId: lyricId(1) }] }]);
   const ids = listIdentities(saved.values.lists); expect(ids).toHaveLength(3); expect(new Set(ids).size).toBe(3);
-  expect(JSON.stringify(saved.values.lists)).not.toContain("ಕನ್ನಡ ಓದು");
+  expect(JSON.stringify(saved.values.lists)).not.toContain("ಕನ್ನಡ synthetic");
   expect(saved.values.personal).toEqual(before.values.personal);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 test("reader list selection is revision-bound and an intervening tab mutation requires a new selection", async ({ page, context }) => {
+  await serveLyrics(page);
   await page.goto("/#/lists"); await create(page, "Stale reader target");
   await expect(page.getByRole("list", { name: "Lists", exact: true }).getByRole("button", { name: "Stale reader target", exact: true })).toBeVisible();
-  await page.goto("/#/item/fixture-one");
-  await expect(page.getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
+  await page.goto(`/#/lyrics/${lyricId(1)}`);
+  await expect(page.getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
   const form = page.getByRole("form", { name: "Add to a saved list", exact: true });
   const choice = form.getByLabel("Choose a saved list", { exact: true });
   const option = await choice.getByRole("option", { name: /^Stale reader target · / }).getAttribute("value");
@@ -915,7 +926,7 @@ test("UUID-looking legacy favorites remain visible and removable without inferre
   await expect(region.locator("code")).toHaveText(id);
   await expect(region.getByText(labels.lyricsUnavailable, { exact: true })).toBeVisible();
   await expect(region.getByRole("link")).toHaveCount(0);
-  await expect(page.getByRole("region", { name: labels.ownerLyrics, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: labels.library, exact: true })).toHaveCount(0);
   const before = await records(page);
   expect(before.values.personal).toMatchObject([{ favorites: [{ kind: "legacyVideo", videoId: id }] }]);
   await region.getByRole("button", { name: labels.removeFavorite, exact: true }).click();

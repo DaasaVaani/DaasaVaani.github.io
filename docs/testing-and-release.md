@@ -101,10 +101,9 @@ Development serves the same manifest projection; production includes it in the
 bounded shell. See the [installation protocol](architecture.md#web-installation-metadata-and-original-icons).
 
 Browser tests require `npm ci` completed and the installed Playwright Chromium
-(`npx playwright install chromium` if missing). `npm run demo:publish` copies
-the committed static `fixture-catalog-v1` output from `tests/fixtures/catalog-v1/`
-(generated from the pinned `settings/tooling.yml` Library revision) into the
-local `public/` demo directory without requiring a separate `library` checkout.
+(`npx playwright install chromium` if missing). `/` (`Library`) serves the
+canonical catalog from `lyricPreview.descriptorUrl` (`settings/web.yml`), and
+browser tests mock that endpoint with `tests/lyric-browser.ts` (`serveLyrics`).
 For explicit runner concurrency without npm argument-forwarding ambiguity, the
 full equivalent is `npm test` followed by
 `node node_modules\@playwright\test\cli.js test --workers=2`.
@@ -490,12 +489,9 @@ collision that now splits, existing newly equal names without any current databa
 row rewrite, and future explicit independent reuse/rename cancellation.
 `npm test -- unicode-names` is the focused unit command. These are Unicode-data/
 algorithm checks, not transliteration, linguistic review or full personal parity.
-`npm run demo` publishes only synthetic fixture artifacts from
-`tests/fixtures/catalog-v1/` and serves the local Website at the configured
-`settings/web.yml` port. It is not a production Library deployment or a source
-migration. The source Library repository/revision used to regenerate
-`tests/fixtures/catalog-v1/` is recorded in `settings/tooling.yml`; only
-re-generate those static fixture artifacts when intentionally updating that pin.
+`npm run dev` serves the local Website at the configured `settings/web.yml`
+port, reading the configured canonical catalog (`lyricPreview.descriptorUrl`). It
+is not a production Library deployment or a source migration.
 
 Shared: `npm ci` then `npm run check` regenerates/tests catalogs and fixture/settings
 contracts; check generated resources remain unchanged. Library: `npm ci` then

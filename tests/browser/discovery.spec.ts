@@ -18,7 +18,7 @@ async function disableHistory(page: Page) {
 }
 async function catalog(page: Page, count = 2) {
   await page.getByRole("navigation", { name: labels.appName, exact: true })
-    .getByRole("link", { name: labels.ownerLyrics, exact: true }).click();
+    .getByRole("link", { name: labels.library, exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(Math.min(count, config.lyricPreview.pageSize));
 }
 async function nextChoice(page: Page, value: number) {
@@ -51,7 +51,7 @@ test("choice reaches beyond filtered pages with only the selected item request a
     elements.map(element => [element.id, element.textContent, element.hasAttribute("data-layout")]))).toEqual(expected);
   expect(requests).toEqual(["latest.json", fixture.descriptor.manifest.path, summary.item.path]);
   expect(await personalSnapshot(page)).toEqual(before);
-  await page.getByRole("link", { name: "← " + labels.lyricBack, exact: true }).click();
+  await page.getByRole("link", { name: "← " + labels.back, exact: true }).click();
   await expect(query).toHaveValue("synthetic 001");
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(choose(page)).toBeFocused();
@@ -84,10 +84,10 @@ test("consecutive reader choices replace the reader and record only normal succe
   await page.emulateMedia({ colorScheme: "dark" });
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   expect(await personalSnapshot(page)).toEqual(after);
-  await page.getByRole("link", { name: "← " + labels.lyricBack, exact: true }).click();
+  await page.getByRole("link", { name: "← " + labels.back, exact: true }).click();
   await expect(choose(page)).toBeFocused();
   await expect(page.getByRole("article")).toHaveCount(2);
-  expect(new URL(page.url()).hash).toBe("#/lyrics");
+  expect(new URL(page.url()).hash).toBe("#/");
   await choose(page).click();
   await expect(heading(page, 1)).toBeVisible();
   expect(requests).toHaveLength(4);
@@ -102,14 +102,14 @@ test("sole-current discovery is explicitly unavailable in Kannada without reread
   await expect(page).toHaveTitle(kn.appName);
   const before = await personalSnapshot(page);
   await page.getByRole("navigation", { name: kn.appName, exact: true })
-    .getByRole("link", { name: kn.ownerLyrics, exact: true }).click();
+    .getByRole("link", { name: kn.library, exact: true }).click();
   const action = page.getByRole("button", { name: kn.showAnotherLyric, exact: true });
   await expect(action).toBeEnabled();
   await action.click();
   await expect(heading(page, 1)).toBeVisible();
   await expect(action).toBeDisabled();
   await expect(page.getByRole("status").filter({ hasText: kn.noAnotherLyric })).toHaveText(kn.noAnotherLyric);
-  await page.getByRole("link", { name: "← " + kn.lyricBack, exact: true }).click();
+  await page.getByRole("link", { name: "← " + kn.back, exact: true }).click();
   await expect(action).toBeDisabled();
   await expect(page.getByText(kn.noAnotherLyric, { exact: true })).toBeVisible();
   expect(requests).toHaveLength(3);
@@ -135,7 +135,7 @@ test("discovered readers retain exact favorite/list controls and the original Fa
   await expect(page.getByRole("button", { name: labels.removeFavorite, exact: true })).toBeVisible();
   await page.getByRole("navigation", { name: labels.appName, exact: true })
     .getByRole("link", { name: labels.favorites, exact: true }).click();
-  const region = page.getByRole("region", { name: labels.ownerLyrics, exact: true });
+  const region = page.getByRole("region", { name: labels.library, exact: true });
   const origin = region.locator(`a[href$="/lyrics/${lyricId(1)}"]`);
   await origin.click();
   await expect(heading(page, 1)).toBeVisible();

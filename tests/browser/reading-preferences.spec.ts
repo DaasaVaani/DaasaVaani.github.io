@@ -77,10 +77,11 @@ test("canonical reading uses actual bounded font steps and all densities without
 });
 
 test("peer preferences apply to a mounted fixture reader without rerecording peer-cleared history or overwriting other settings", async ({ page, context }) => {
-  await page.goto("/#/item/fixture-one");
-  await expect(body(page).getByText("ರಾಮ ಕೃಷ್ಣ", { exact: true })).toBeVisible();
+  await serveLyrics(page);
+  await page.goto(`/#/lyrics/${lyricId(1)}`);
+  await expect(body(page).getByText("ಅಕ್ಷರ", { exact: true })).toBeVisible();
   await expect.poll(async () => (await personalSnapshot(page)).tables.recentHistory)
-    .toEqual([{ id: "history", enabled: true, entries: [{ kind: "legacyVideo", videoId: "fixture-one" }] }]);
+    .toEqual([{ id: "history", enabled: true, entries: [{ kind: "lyric", lyricId: lyricId(1) }] }]);
   const original = await layout(page), peer = await context.newPage();
   try {
     await peer.goto("/#/settings");

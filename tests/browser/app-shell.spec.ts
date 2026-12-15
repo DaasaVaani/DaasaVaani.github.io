@@ -92,7 +92,6 @@ test("installed interface reloads offline with its lazy list worker but no downl
     expect(cached).toContain(config.base + config.appShell.manifestFile);
     expect(cached).toContain(config.base + config.listLinkPath + "index.html");
     expect(cached.some(path => path.includes("list-transfer.worker") && path.endsWith(".js"))).toBe(true);
-    expect(cached.some(path => path.includes("search.worker") && path.endsWith(".js"))).toBe(true);
     expect(cached).toContain(config.base + "idb-license.txt");
     expect(cached.some(path => /\/(?:demo|library)\/|\.(?:gz|zip|png|jpg|webp|mp4|map)$/u.test(path))).toBe(false);
     await context.setOffline(true);
