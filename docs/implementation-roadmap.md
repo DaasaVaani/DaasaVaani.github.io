@@ -338,7 +338,44 @@ commands/tests. Prerequisites are explicit, not implied by row order.
 - Keep current status/commands here; past phase discussions/validation records
   belong only in [HISTORY.md](../HISTORY.md). Never mark future work implemented.
 
-## Task handoff
+## Workstream A: Operator and live publication infrastructure
+
+- **Scope**: `live-ledger-writer-authority`, `secure-writer-setup` (`GEN-03`, `QUAL-06`).
+- **Remaining tasks**: Provision the organization-owned, Library-only GitHub App (`library-snapshot-publisher` protected environment, key secret, App ID variable), prove installation selection and revocation wiring, and complete approved ledger initialization and safe legacy-to-sequenced handoff. Keep all live writes inactive until baseline/anchor gates are approved.
+
+## Workstream B: Content, language, and metadata review
+
+- **Scope**: `manual-source-exceptions`, `resolve-source-attributions`, `provisional-verse-boundaries` (`DATA-01`–`DATA-08`, `LANG-01`–`LANG-12`).
+- **Remaining tasks**:
+  - Explicitly prepare the 125 held source exceptions (122 ambiguous mixed-section, 1 encoding, 1 unsupported control, 1 missing initial Kannada) without modifying raw originals or IDs.
+  - Resolve the remaining 109 not-fully-paired attributions (108 queued questions + 1 confirmed unmapped ankita) with source evidence while preserving all 886 paired items and 63 decisions.
+  - Conduct genuine owner linguistic review of the 5,108 provisional verse boundary candidates in Library `reviews/verse-proposals.json`.
+  - Finalize rights/registry/public adapters, reviewed 5-Latin and 9-non-Latin transliteration rules/fixtures, and Source Latin eligibility/alignment.
+
+## Workstream C: Website and Shared product features
+
+- **Scope**: `canonical-offline-milestone`, `production-search-reading`, `remaining-personal-recitation`, `audit-settings-coverage`.
+- **Remaining tasks**:
+  - **Limited canonical offline (`OFF-02`, `OFF-04`, `OFF-06`, `OFF-07`, `OFF-11`, `OFF-15`, `OFF-16`)** *(depends on Workstream A)*: wire production settings/host provenance/CORS, explicit download consent, progress/cancel/resume, full decoded validation before atomic activation, version-pinned active reads, previous-snapshot preservation, and truthful damage diagnostics (no silent network fallback or auto-repair).
+  - **Full production search and reading (`SEARCH-01`–`SEARCH-15`, `UX-01`–`UX-14`)** *(depends on Workstream B + offline milestone)*: production profile indexes, scan-oracle parity, ranking/excerpts, filters/Explore/discovery, script/helper/media, and remaining accessibility journeys.
+  - **Personal, Practice, and interoperability (`LIB-01`–`LIB-11`, `XFER-01`–`XFER-10`, `REC-01`–`REC-04`, `LEARN-01`–`LEARN-04`)** *(depends on Workstream B for verse Practice)*: bookmarks, reviewed verse Practice, versioned personal backup migrations for newly added fields, and receiving-app/sharing matrix verification.
+  - **Settings coverage**: audit future production, Shared/Library, language, search, metadata, offline, and platform settings as each owning slice lands.
+
+## Workstream D: Android client and device evidence
+
+- **Scope**: Native `P7` parity (`OFF-*`, `SEARCH-*`, `UX-*`, `LIB-*`, `XFER-*`, `REC-*`, `LEARN-*`) and `native-system-backup`.
+- **Remaining tasks**:
+  - Implement native durable offline preparation, storage, recovery, production search/reading profiles, bookmarks, and reviewed verse Practice independently with real API 36 device/emulator evidence (no shared Web API assumptions).
+  - `native-system-backup` remains intentionally disabled (`allowBackup=false`); activate only if explicitly reauthorized by the owner and proven with failed-restore clearing plus real cloud/D2D/OEM/API26+ transport evidence.
+
+## Workstream E: Platform, release, and later-release gates
+
+- **Scope**: `final-approval` (`PLAT-01`–`PLAT-09`, `QUAL-01`–`QUAL-06`, `CI-01`–`CI-06`) and deferred `ING-01`–`ING-11`.
+- **Remaining tasks**:
+  - Complete the supported browser/OS/device functional matrix, signed App Links and release signing proofs, production rights/notices, and restore normal branch/release protections before final release.
+  - YouTube ingestion automation (`ING-01`–`ING-11`) and provider clarification remain deferred to a later release and are excluded from initial-release blockers.
+
+## Slice completion criteria
 
 Include bounded scope, affected IDs/repositories, exact prerequisites/current
 contracts, owner/settings impact, acceptance/failure paths, full validation commands,

@@ -100,13 +100,11 @@ committed resources without generating them or requiring Chromium.
 Development serves the same manifest projection; production includes it in the
 bounded shell. See the [installation protocol](architecture.md#web-installation-metadata-and-original-icons).
 
-Browser tests require the clean Library revision in settings/tooling.yml with `npm ci` completed and
-the installed Playwright Chromium (`npx playwright install chromium` if missing).
-When parallel Library development makes its main worktree dirty or advances its
-HEAD, use a separate clean detached worktree at the configured fixture revision,
-with its independently pinned Shared and installed locked dependencies. Set
-`DAASAVAANI_FIXTURE_PUBLISHER_ROOT` to that worktree in the same PowerShell process
-as validation; do not repin fixtures or bypass the clean/revision guard.
+Browser tests require `npm ci` completed and the installed Playwright Chromium
+(`npx playwright install chromium` if missing). `npm run demo:publish` copies
+the committed static `fixture-catalog-v1` output from `tests/fixtures/catalog-v1/`
+(generated from the pinned `settings/tooling.yml` Library revision) into the
+local `public/` demo directory without requiring a separate `library` checkout.
 For explicit runner concurrency without npm argument-forwarding ambiguity, the
 full equivalent is `npm test` followed by
 `node node_modules\@playwright\test\cli.js test --workers=2`.
@@ -492,13 +490,12 @@ collision that now splits, existing newly equal names without any current databa
 row rewrite, and future explicit independent reuse/rename cancellation.
 `npm test -- unicode-names` is the focused unit command. These are Unicode-data/
 algorithm checks, not transliteration, linguistic review or full personal parity.
-`npm run demo` publishes only synthetic fixture artifacts and serves the
-local Website at the configured settings/web.yml port. It is not a production
-Library deployment or a source migration.
-The fixture tool repository/revision/default checkout path are centralized in
-settings/tooling.yml. CI uses the same validated revision, overriding only its
-local checkout location through DAASAVAANI_FIXTURE_PUBLISHER_ROOT. The helper
-rejects a wrong revision or dirty producer tree; never replace it with floating main.
+`npm run demo` publishes only synthetic fixture artifacts from
+`tests/fixtures/catalog-v1/` and serves the local Website at the configured
+`settings/web.yml` port. It is not a production Library deployment or a source
+migration. The source Library repository/revision used to regenerate
+`tests/fixtures/catalog-v1/` is recorded in `settings/tooling.yml`; only
+re-generate those static fixture artifacts when intentionally updating that pin.
 
 Shared: `npm ci` then `npm run check` regenerates/tests catalogs and fixture/settings
 contracts; check generated resources remain unchanged. Library: `npm ci` then

@@ -62,24 +62,9 @@ jobs:
           cache: npm
       - name: Install web dependencies
         run: npm ci
-      - name: Read validated fixture tooling pin
-        id: tooling
-        run: node tools/prepare-demo.mjs --print-pin >> "$GITHUB_OUTPUT"
-      - name: Checkout validated fixture publisher
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ steps.tooling.outputs.repository }}
-          ref: ${{ steps.tooling.outputs.revision }}
-          path: .fixture-publisher
-          persist-credentials: false
-          submodules: recursive
-      - name: Install fixture publisher dependencies
-        run: npm ci --prefix .fixture-publisher
       - name: Install browser and platform dependencies
         run: npx playwright install --with-deps chromium
       - name: Build and run all web suites
-        env:
-          DAASAVAANI_FIXTURE_PUBLISHER_ROOT: ${{ github.workspace }}/.fixture-publisher
         run: npm run check
       - name: Upload validated fixture-only website
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_main))
