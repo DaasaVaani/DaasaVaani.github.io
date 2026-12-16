@@ -120,9 +120,10 @@ evaluation (`evaluateActiveSnapshotReadiness`, `evaluateListLyricReadiness`) and
 same-version item repair (`repairActiveSnapshotItems`, `repairObject`), and
 bounded-concurrency transfer scheduling with progress accounting and atomic
 activation/removal (`prepareAndActivateSnapshot`, `removeOfflineSnapshot`), plus
-an isolated lifecycle controller (`offline-controller.ts`) managing consent,
-progress, cancel/resume, repair, removal, and version-pinned reads are
-implemented as isolated prerequisites without live UI or automatic background repair.
+an isolated lifecycle controller (`offline-controller.ts`) and UI component
+(`OfflineLibrary.tsx`) managing consent, progress, cancel/resume, repair,
+confirmed removal, and version-pinned reads are implemented as isolated
+prerequisites without enabling live unsequenced-feed downloads.
 Physical admission no longer globally rejects otherwise valid metadata because
 one payload is short, oversized or non-Blob; actual reads and reuse reject that
 object before materialization, while schema/receipt validation remains strict.
