@@ -1,7 +1,10 @@
 import { expect, test, vi } from "vitest";
 import type { ContentStore } from "./content-store";
 import { ContentError, inspectSnapshot } from "./snapshot-validation";
-import { readActiveSnapshotCatalog, readActiveSnapshotItem, verifyActiveSnapshot, inspectActiveSnapshotItems } from "./snapshot-reader";
+import {
+  readActiveSnapshotCatalog, readActiveSnapshotItem, verifyActiveSnapshot, inspectActiveSnapshotItems,
+  evaluateActiveSnapshotReadiness, evaluateListLyricReadiness,
+} from "./snapshot-reader";
 import { snapshotFixture, snapshotLimits } from "../tests/snapshot-fixture";
 
 async function setup(fixture = snapshotFixture()) {
@@ -301,4 +304,96 @@ test("typed integrity cancellation and late storage failures abort inspection ra
     return original(sha256);
   });
   await expect(inspectActiveSnapshotItems(context.store, context.candidate.plan().reference, snapshotLimits())).rejects.toBe(storageFailure);
+});
+
+test("evaluateActiveSnapshotReadiness distinguishes unprepared, ready, degraded, and unusable snapshots", async () => {
+  const context = await setup();
+  const unpreparedStore = {
+    snapshot: async () => ({
+      control: { formatVersion: 1 as const, epoch: "e", revision: 0, active: null, target: null, retired: [] },
+      snapshots: [], objects: [],
+    }),
+    withActiveReader: context.store.withActiveReader,
+  };
+  expect(await evaluateActiveSnapshotReadiness(unpreparedStore, snapshotLimits())).toMatchObject({
+    status: "unprepared", totalItems: 0, readyItems: 0, damagedItems: [], repairable: false, requiresCompleteReplacement: false,
+  });
+
+  const activeStore = {
+    snapshot: async () => ({
+      control: { formatVersion: 1 as const, epoch: "e", revision: 1, active: context.candidate.plan().reference, target: null, retired: [] },
+      snapshots: [context.candidate.plan()], objects: [],
+    }),
+    withActiveReader: context.store.withActiveReader,
+  };
+  const ready = await evaluateActiveSnapshotReadiness(activeStore, snapshotLimits());
+  expect(ready.status).toBe("ready");
+  expect(ready.readyItems).toBe(context.fixture.items.length);
+  expect(ready.damagedItems).toEqual([]);
+  expect(ready.repairable).toBe(false);
+
+  const original = context.read.getMockImplementation()!;
+  const damagedEntry = context.fixture.manifest.catalog[0]!;
+  context.read.mockImplementation(async sha256 => {
+    if (sha256 === damagedEntry.item) throw new ContentError("integrity", "Synthetic missing item");
+    return original(sha256);
+  });
+  const degraded = await evaluateActiveSnapshotReadiness(activeStore, snapshotLimits());
+  expect(degraded.status).toBe("degraded");
+  expect(degraded.readyItems).toBe(context.fixture.items.length - 1);
+  expect(degraded.damagedItems).toEqual([{ lyricId: damagedEntry.lyricId, itemSha256: damagedEntry.item, problem: "integrity" }]);
+  expect(degraded.repairable).toBe(true);
+  expect(degraded.requiresCompleteReplacement).toBe(false);
+
+  context.read.mockImplementation(async sha256 => {
+    if (sha256 === context.fixture.descriptor.manifest.sha256) throw new ContentError("integrity", "Synthetic corrupt manifest");
+    return original(sha256);
+  });
+  const unusable = await evaluateActiveSnapshotReadiness(activeStore, snapshotLimits());
+  expect(unusable.status).toBe("unusable");
+  expect(unusable.requiresCompleteReplacement).toBe(true);
+  expect(unusable.repairable).toBe(false);
+});
+
+test("evaluateListLyricReadiness never marks placeholder-only lists ready and distinguishes degraded and unresolved items", async () => {
+  const context = await setup();
+  const activeStore = {
+    snapshot: async () => ({
+      control: { formatVersion: 1 as const, epoch: "e", revision: 1, active: context.candidate.plan().reference, target: null, retired: [] },
+      snapshots: [context.candidate.plan()], objects: [],
+    }),
+    withActiveReader: context.store.withActiveReader,
+  };
+  const original = context.read.getMockImplementation()!;
+  const damagedEntry = context.fixture.manifest.catalog[0]!;
+  const healthyEntry = context.fixture.manifest.catalog[1]!;
+  const unprepared = await evaluateActiveSnapshotReadiness({
+    snapshot: async () => ({
+      control: { formatVersion: 1 as const, epoch: "e", revision: 0, active: null, target: null, retired: [] },
+      snapshots: [], objects: [],
+    }),
+    withActiveReader: context.store.withActiveReader,
+  }, snapshotLimits());
+  expect(evaluateListLyricReadiness([
+    { kind: "placeholder", text: "Only placeholder" },
+  ], unprepared)).toMatchObject({ status: "no-lyrics", placeholderEntries: 1, lyricEntries: 0 });
+  expect(evaluateListLyricReadiness([
+    { kind: "lyric", lyricId: healthyEntry.lyricId },
+  ], unprepared)).toMatchObject({ status: "unprepared", lyricEntries: 1, readyLyricEntries: 0 });
+
+  context.read.mockImplementation(async sha256 => {
+    if (sha256 === damagedEntry.item) throw new ContentError("integrity", "Synthetic damaged item");
+    return original(sha256);
+  });
+  const degraded = await evaluateActiveSnapshotReadiness(activeStore, snapshotLimits());
+  expect(evaluateListLyricReadiness([
+    { kind: "placeholder", text: "Keep offline" },
+    { kind: "lyric", lyricId: healthyEntry.lyricId },
+  ], degraded)).toMatchObject({ status: "ready", placeholderEntries: 1, lyricEntries: 1, readyLyricEntries: 1 });
+  expect(evaluateListLyricReadiness([
+    { kind: "lyric", lyricId: damagedEntry.lyricId },
+  ], degraded)).toMatchObject({ status: "degraded", damagedLyricEntries: 1, readyLyricEntries: 0 });
+  expect(evaluateListLyricReadiness([
+    { kind: "lyric", lyricId: "99999999-0000-4000-8000-000000000099" },
+  ], degraded)).toMatchObject({ status: "unresolved", unresolvedLyricEntries: 1 });
 });

@@ -17,7 +17,7 @@ type Transition = (before: ContentDataset, expected: ExpectedContent) => Content
 type WriterHost = {
   config: Readonly<ContentLimits>;
   snapshot: () => Promise<ContentDataset>;
-  commit: (expected: ExpectedContent, transition: Transition, guard: () => void, added?: StoredObject) => Promise<ContentDataset>;
+  commit: (expected: ExpectedContent, transition: Transition, guard: () => void, added?: StoredObject, replace?: boolean) => Promise<ContentDataset>;
   reader: (plan: ContentPlan) => Promise<ContentReader>;
   object: (sha256: string) => Promise<StoredObject | undefined>;
   pinLock: (reference: ContentReference) => string;
@@ -28,6 +28,7 @@ export interface ContentWriteScope {
   remove(): Promise<ContentDataset>;
   dropTarget(): Promise<ContentDataset>;
   putObject(sha256: string, bytes: Uint8Array): Promise<ContentDataset>;
+  repairObject(sha256: string, bytes: Uint8Array): Promise<ContentDataset>;
   readObject(sha256: string): Promise<Uint8Array>;
   activate(validate: (plan: ContentPlan, read: ContentReader) => Promise<void>): Promise<ContentDataset>;
   collect(): Promise<{ removed: ContentReference[]; deferred: ContentReference[] }>;
@@ -150,6 +151,7 @@ export class ContentStore {
         remove: () => writer.run(() => writer.remove()),
         dropTarget: () => writer.run(() => writer.dropTarget()),
         putObject: (sha256, bytes) => writer.run(() => writer.putObject(sha256, bytes)),
+        repairObject: (sha256, bytes) => writer.run(() => writer.repairObject(sha256, bytes)),
         readObject: sha256 => writer.run(() => writer.readObject(sha256)),
         activate: validate => writer.run(() => writer.activate(validate)),
         collect: () => writer.run(() => writer.collect()),
@@ -169,7 +171,7 @@ export class ContentStore {
       } finally { writer.release(); }
     });
   }
-  private async commit(expected: ExpectedContent, transition: Transition, guard: () => void, added?: StoredObject): Promise<ContentDataset> {
+  private async commit(expected: ExpectedContent, transition: Transition, guard: () => void, added?: StoredObject, replace = false): Promise<ContentDataset> {
     return this.database.transaction("rw", this.database.control, this.database.snapshots, this.database.objects, async () => {
       const before = await dataset(this.database, this.limits), after = transition(before, expected);
       guard();
@@ -186,6 +188,9 @@ export class ContentStore {
         if (!priorObjects.has(row.sha256)) {
           if (!added || added.sha256 !== row.sha256 || added.encodedBytes !== row.encodedBytes) throw new ContentError("integrity", "New object receipt has no matching bytes");
           await this.database.objects.add(added);
+        } else if (replace && added && added.sha256 === row.sha256) {
+          if (added.encodedBytes !== row.encodedBytes) throw new ContentError("integrity", "Repaired object receipt has an incorrect length");
+          await this.database.objects.put(added);
         }
       }
       guard();
@@ -315,6 +320,36 @@ class ContentWriter implements ContentWriteScope {
     }
     return this.change((value, expected) => recordContentObject(value, expected, { sha256, encodedBytes: bytes.length }, this.store.config),
       { sha256, encodedBytes: bytes.length, bytes: new Blob([bytes]) });
+  }
+  async repairObject(sha256: string, input: Uint8Array) {
+    this.guard();
+    const bytes = new Uint8Array(input), before = await this.store.snapshot();
+    const active = before.control.active;
+    const plan = active && before.snapshots.find(value => contentKey(value.reference) === contentKey(active));
+    const required = plan?.required.find(value => value.sha256 === sha256);
+    if (!required || bytes.length !== required.encodedBytes || bytes.length > this.store.config.maxObjectBytes || await hash(bytes) !== sha256) {
+      throw new ContentError("integrity", "Repaired object does not match the active snapshot's required digest or length");
+    }
+    const existing = await this.store.object(sha256);
+    if (existing && existing.bytes instanceof Blob && existing.bytes.size === bytes.length &&
+        existing.encodedBytes === bytes.length && await hash(new Uint8Array(await existing.bytes.arrayBuffer())) === sha256) {
+      return before;
+    }
+    const after = await this.store.commit(this.expected, (value, expected) => {
+      if (value.control.epoch !== expected.epoch || value.control.revision !== expected.revision) {
+        throw new ContentError("stale", "Content state changed while repairing object");
+      }
+      const next = structuredClone(value);
+      next.control.revision += 1;
+      if (!next.objects.some(row => row.sha256 === sha256)) {
+        next.objects.push({ sha256, encodedBytes: bytes.length });
+        next.objects.sort((a, b) => a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0);
+      }
+      return next;
+    }, () => this.guard(), { sha256, encodedBytes: bytes.length, bytes: new Blob([bytes]) }, true);
+    this.guard();
+    this.expected = { epoch: after.control.epoch, revision: after.control.revision };
+    return after;
   }
   async activate(validate: (plan: ContentPlan, read: ContentReader) => Promise<void>) {
     this.guard();

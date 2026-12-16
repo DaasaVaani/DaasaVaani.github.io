@@ -1,5 +1,5 @@
-import { ContentError, assertContentPlan } from "../shared/tools/content-state.mjs";
-import type { ContentPlan, ExpectedContent } from "../shared/types/content";
+import { ContentError, assertContentPlan, contentKey } from "../shared/tools/content-state.mjs";
+import type { ContentPlan, ContentReference, ExpectedContent } from "../shared/types/content";
 import type { ContentStore, ContentWriteScope } from "./content-store";
 import {
   captureSnapshotAttemptOptions, fetchSnapshotWithRetries, SnapshotAttemptBudget,
@@ -149,5 +149,100 @@ export async function resumeSnapshotTransfer(store: Pick<ContentStore, "snapshot
     const admitted = captureStagingCandidate(candidate);
     const staged = await stageUnderWriter(store, writer, admitted, inputs, budget, signal);
     return { candidate, staged };
+  }, signal);
+}
+
+export interface SnapshotRepairResult {
+  reference: ContentReference;
+  repairedObjects: number;
+  attempts: number;
+  reservedEncodedBytes: number;
+}
+
+export async function repairActiveSnapshotItems(
+  store: Pick<ContentStore, "snapshot" | "withActiveReader" | "withWriter">,
+  expectedReference: ContentReference,
+  expectedWriter: ExpectedContent,
+  validationLimits: SnapshotValidationLimits,
+  input: SnapshotStagingOptions,
+  budget: SnapshotAttemptBudget,
+  signal?: AbortSignal,
+): Promise<SnapshotRepairResult> {
+  const inputs = captureStagingInputs(input, budget, signal);
+  const limits = captureSnapshotValidationLimits(validationLimits);
+  const expectedKey = contentKey(expectedReference);
+  const { plan, candidate, verified } = await store.withActiveReader(async (activePlan, read) => {
+    if (contentKey(activePlan.reference) !== expectedKey) {
+      throw new ContentError("stale", "Active snapshot changed since repair selection");
+    }
+    const candidate = await resumeSnapshot(activePlan, read, limits, signal);
+    const verified: string[] = [];
+    for (const object of activePlan.required) {
+      signal?.throwIfAborted();
+      try {
+        await read(object.sha256);
+        verified.push(object.sha256);
+      } catch (reason) {
+        signal?.throwIfAborted();
+        if (!(reason instanceof ContentError && reason.code === "integrity")) throw reason;
+      }
+    }
+    return { plan: activePlan, candidate, verified };
+  }, signal);
+  if (verified.length === plan.required.length) {
+    return { reference: { ...plan.reference }, repairedObjects: 0, attempts: 0, reservedEncodedBytes: 0 };
+  }
+  const { base, attemptOptions, transferLimits } = inputs;
+  const transfer = candidate.transferPlan(verified, transferLimits);
+  const requests = transfer.artifacts.map(artifact => {
+    const url = new URL(artifact.path, base);
+    if (url.origin !== base.origin || !url.href.startsWith(base.href) || url.href.includes("?") || url.href.includes("#")) {
+      throw new ContentError("invalid", "Selected artifact escaped the explicit publication directory");
+    }
+    return captureSnapshotHttpRequest({
+      url: url.href, sha256: artifact.sha256, encodedBytes: artifact.encodedBytes,
+    }, attemptOptions.httpLimits).artifact;
+  });
+  if (transfer.plan.transferEncodedBytes > budget.snapshot().remainingEncodedBytes ||
+      transfer.artifacts.some(artifact => artifact.encodedBytes > attemptOptions.maxAttemptEncodedBytes)) {
+    throw new ContentError("capacity", "The complete selected repair cannot fit the remaining attempt reservations");
+  }
+  const verifiedSet = new Set(verified);
+  const requiredSet = new Set(plan.required.map(object => object.sha256));
+  return store.withWriter(expectedWriter, async writer => {
+    const before = await store.snapshot();
+    if (!before.control.active || contentKey(before.control.active) !== expectedKey) {
+      throw new ContentError("stale", "Active snapshot changed before repair commit");
+    }
+    let attempts = 0, reservedEncodedBytes = 0, repairedObjects = 0;
+    for (const [index, artifact] of transfer.artifacts.entries()) {
+      signal?.throwIfAborted();
+      const request = requests[index];
+      if (!request) throw new ContentError("invalid", "Selected artifact has no captured HTTP identity");
+      const result = await fetchSnapshotWithRetries(request, attemptOptions, signal, budget);
+      attempts += result.attempts;
+      reservedEncodedBytes += result.reservedEncodedBytes;
+      signal?.throwIfAborted();
+      if (artifact.kind === "object") {
+        if (requiredSet.has(artifact.sha256) && !verifiedSet.has(artifact.sha256)) {
+          await writer.repairObject(artifact.sha256, result.bytes);
+          verifiedSet.add(artifact.sha256);
+          repairedObjects += 1;
+        }
+      } else {
+        const members = await candidate.admitBundle(artifact.sha256, result.bytes, {
+          maxBundleMembers: transferLimits.maxBundleMembers, maxBundleEncodedBytes: transferLimits.maxBundleEncodedBytes,
+        }, signal);
+        for (const member of members) {
+          signal?.throwIfAborted();
+          if (requiredSet.has(member.sha256) && !verifiedSet.has(member.sha256)) {
+            await writer.repairObject(member.sha256, member.bytes);
+            verifiedSet.add(member.sha256);
+            repairedObjects += 1;
+          }
+        }
+      }
+    }
+    return { reference: { ...plan.reference }, repairedObjects, attempts, reservedEncodedBytes };
   }, signal);
 }

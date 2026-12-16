@@ -4,7 +4,7 @@ import type { ContentDataset, ContentPlan, ExpectedContent } from "../shared/typ
 import type { ContentStore, ContentWriteScope } from "./content-store";
 import { ContentError, inspectSnapshot, resumeSnapshot } from "./snapshot-validation";
 import { SnapshotAttemptBudget } from "./snapshot-attempts";
-import { resumeSnapshotTransfer, stageSnapshotTransfer, type SnapshotStagingOptions } from "./snapshot-staging";
+import { resumeSnapshotTransfer, stageSnapshotTransfer, repairActiveSnapshotItems, type SnapshotStagingOptions } from "./snapshot-staging";
 import { actualBundledSnapshotFixture, snapshotFixture, snapshotLimits } from "../tests/snapshot-fixture";
 
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -50,6 +50,14 @@ async function setup(bundled = true) {
       stored.set(sha256, new Uint8Array(bytes));
       return snapshot();
     }),
+    repairObject: vi.fn(async (sha256: string, bytes: Uint8Array) => {
+      const required = state.snapshots[0]?.required.find(object => object.sha256 === sha256);
+      if (!required || bytes.length !== required.encodedBytes || hash(bytes) !== sha256) {
+        throw new ContentError("integrity", "Invalid synthetic repair checkpoint");
+      }
+      stored.set(sha256, new Uint8Array(bytes));
+      return snapshot();
+    }),
     readObject: vi.fn(async (sha256: string) => {
       const bytes = stored.get(sha256);
       if (!bytes || hash(bytes) !== sha256) throw new ContentError("integrity", "Invalid synthetic stored bytes");
@@ -58,8 +66,15 @@ async function setup(bundled = true) {
     remove: unexpected, dropTarget: unexpected, activate: unexpected, collect: unexpected,
   };
   const entered = vi.fn();
-  const store: Pick<ContentStore, "snapshot" | "withWriter"> = {
+  const store: Pick<ContentStore, "snapshot" | "withWriter" | "withActiveReader"> = {
     snapshot: vi.fn(async () => snapshot()),
+    withActiveReader: async <T>(work: (plan: ContentPlan, read: (sha256: string) => Promise<Uint8Array>) => Promise<T>) => {
+      if (!state.control.active) throw new ContentError("unprepared", "No active snapshot");
+      const plan = state.snapshots.find(value => value.reference.sequence === state.control.active!.sequence &&
+        value.reference.manifestSha256 === state.control.active!.manifestSha256);
+      if (!plan) throw new ContentError("invalid", "Active snapshot has no stored plan");
+      return work(structuredClone(plan), writer.readObject);
+    },
     withWriter: async <T>(_expected: ExpectedContent, work: (scope: ContentWriteScope) => Promise<T>) => {
       entered();
       return work(writer);
@@ -130,6 +145,36 @@ test("corrupt retained bytes explicitly fail before any request or reservation, 
   expect(context.fetcher).not.toHaveBeenCalled();
   expect(budget.snapshot().reservedEncodedBytes).toBe(0);
 });
+
+test("repairActiveSnapshotItems fetches only damaged/missing objects for the pinned active version", async () => {
+  const context = await setup(false);
+  const plan = context.candidate.plan();
+  context.state.snapshots = [structuredClone(plan)];
+  context.state.control.active = { ...plan.reference };
+  for (const [sha256, bytes] of Object.entries(context.fixture.objects)) {
+    context.stored.set(sha256, new Uint8Array(bytes));
+  }
+  const missingItemSha = context.fixture.manifest.catalog[0]!.item;
+  const corruptItemSha = context.fixture.manifest.catalog[1]!.item;
+  context.stored.delete(missingItemSha);
+  context.stored.set(corruptItemSha, new Uint8Array([1, 2, 3]));
+
+  const budget = new SnapshotAttemptBudget(131072);
+  const repaired = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(repaired.reference).toEqual(plan.reference);
+  expect(repaired.repairedObjects).toBe(2);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
+  expect(await context.writer.readObject(missingItemSha)).toEqual(context.fixture.objects[missingItemSha]);
+  expect(await context.writer.readObject(corruptItemSha)).toEqual(context.fixture.objects[corruptItemSha]);
+
+  const noOp = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(noOp.repairedObjects).toBe(0);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
+});
 test("different retained targets are refused without beginning or requesting a replacement", async () => {
   const context = await setup(false);
   const other = structuredClone(context.candidate.plan());
@@ -170,6 +215,36 @@ test("invalid retry/HTTP/transfer limits and pre-cancellation do not enter the w
   expect(context.entered).not.toHaveBeenCalled();
   expect(context.fetcher).not.toHaveBeenCalled();
   expect(budget.snapshot().reservedEncodedBytes).toBe(0);
+});
+
+test("repairActiveSnapshotItems fetches only damaged/missing objects for the pinned active version", async () => {
+  const context = await setup(false);
+  const plan = context.candidate.plan();
+  context.state.snapshots = [structuredClone(plan)];
+  context.state.control.active = { ...plan.reference };
+  for (const [sha256, bytes] of Object.entries(context.fixture.objects)) {
+    context.stored.set(sha256, new Uint8Array(bytes));
+  }
+  const missingItemSha = context.fixture.manifest.catalog[0]!.item;
+  const corruptItemSha = context.fixture.manifest.catalog[1]!.item;
+  context.stored.delete(missingItemSha);
+  context.stored.set(corruptItemSha, new Uint8Array([1, 2, 3]));
+
+  const budget = new SnapshotAttemptBudget(131072);
+  const repaired = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(repaired.reference).toEqual(plan.reference);
+  expect(repaired.repairedObjects).toBe(2);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
+  expect(await context.writer.readObject(missingItemSha)).toEqual(context.fixture.objects[missingItemSha]);
+  expect(await context.writer.readObject(corruptItemSha)).toEqual(context.fixture.objects[corruptItemSha]);
+
+  const noOp = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(noOp.repairedObjects).toBe(0);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
 });
 test("the complete selected transfer fits at equality and fails one byte below before requests", async () => {
   for (const difference of [0, -1]) {
@@ -255,6 +330,36 @@ test("per-artifact attempt capacity is preflighted for the complete selection be
   expect(context.fetcher).not.toHaveBeenCalled();
   expect(budget.snapshot().reservedEncodedBytes).toBe(0);
 });
+
+test("repairActiveSnapshotItems fetches only damaged/missing objects for the pinned active version", async () => {
+  const context = await setup(false);
+  const plan = context.candidate.plan();
+  context.state.snapshots = [structuredClone(plan)];
+  context.state.control.active = { ...plan.reference };
+  for (const [sha256, bytes] of Object.entries(context.fixture.objects)) {
+    context.stored.set(sha256, new Uint8Array(bytes));
+  }
+  const missingItemSha = context.fixture.manifest.catalog[0]!.item;
+  const corruptItemSha = context.fixture.manifest.catalog[1]!.item;
+  context.stored.delete(missingItemSha);
+  context.stored.set(corruptItemSha, new Uint8Array([1, 2, 3]));
+
+  const budget = new SnapshotAttemptBudget(131072);
+  const repaired = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(repaired.reference).toEqual(plan.reference);
+  expect(repaired.repairedObjects).toBe(2);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
+  expect(await context.writer.readObject(missingItemSha)).toEqual(context.fixture.objects[missingItemSha]);
+  expect(await context.writer.readObject(corruptItemSha)).toEqual(context.fixture.objects[corruptItemSha]);
+
+  const noOp = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(noOp.repairedObjects).toBe(0);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
+});
 test("atomic explicit resume reconstructs actual metadata and stages only missing bytes in one writer scope", async () => {
   const context = await setup(false);
   await context.writer.begin(context.candidate.plan());
@@ -284,6 +389,36 @@ test.each(["missing", "corrupt"] as const)("atomic resume refuses %s original de
   expect(context.entered).toHaveBeenCalledOnce();
   expect(context.fetcher).not.toHaveBeenCalled();
   expect(budget.snapshot().reservedEncodedBytes).toBe(0);
+});
+
+test("repairActiveSnapshotItems fetches only damaged/missing objects for the pinned active version", async () => {
+  const context = await setup(false);
+  const plan = context.candidate.plan();
+  context.state.snapshots = [structuredClone(plan)];
+  context.state.control.active = { ...plan.reference };
+  for (const [sha256, bytes] of Object.entries(context.fixture.objects)) {
+    context.stored.set(sha256, new Uint8Array(bytes));
+  }
+  const missingItemSha = context.fixture.manifest.catalog[0]!.item;
+  const corruptItemSha = context.fixture.manifest.catalog[1]!.item;
+  context.stored.delete(missingItemSha);
+  context.stored.set(corruptItemSha, new Uint8Array([1, 2, 3]));
+
+  const budget = new SnapshotAttemptBudget(131072);
+  const repaired = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(repaired.reference).toEqual(plan.reference);
+  expect(repaired.repairedObjects).toBe(2);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
+  expect(await context.writer.readObject(missingItemSha)).toEqual(context.fixture.objects[missingItemSha]);
+  expect(await context.writer.readObject(corruptItemSha)).toEqual(context.fixture.objects[corruptItemSha]);
+
+  const noOp = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(noOp.repairedObjects).toBe(0);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
 });
 test("explicit resume without a retained target never begins a replacement", async () => {
   const context = await setup(false);
@@ -346,4 +481,34 @@ test("cancellation during original-evidence reconstruction stops before staging 
     .rejects.toBe(reason);
   expect(context.fetcher).not.toHaveBeenCalled();
   expect(budget.snapshot().reservedEncodedBytes).toBe(0);
+});
+
+test("repairActiveSnapshotItems fetches only damaged/missing objects for the pinned active version", async () => {
+  const context = await setup(false);
+  const plan = context.candidate.plan();
+  context.state.snapshots = [structuredClone(plan)];
+  context.state.control.active = { ...plan.reference };
+  for (const [sha256, bytes] of Object.entries(context.fixture.objects)) {
+    context.stored.set(sha256, new Uint8Array(bytes));
+  }
+  const missingItemSha = context.fixture.manifest.catalog[0]!.item;
+  const corruptItemSha = context.fixture.manifest.catalog[1]!.item;
+  context.stored.delete(missingItemSha);
+  context.stored.set(corruptItemSha, new Uint8Array([1, 2, 3]));
+
+  const budget = new SnapshotAttemptBudget(131072);
+  const repaired = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(repaired.reference).toEqual(plan.reference);
+  expect(repaired.repairedObjects).toBe(2);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
+  expect(await context.writer.readObject(missingItemSha)).toEqual(context.fixture.objects[missingItemSha]);
+  expect(await context.writer.readObject(corruptItemSha)).toEqual(context.fixture.objects[corruptItemSha]);
+
+  const noOp = await repairActiveSnapshotItems(
+    context.store, plan.reference, context.expected, snapshotLimits(), options(), budget,
+  );
+  expect(noOp.repairedObjects).toBe(0);
+  expect(context.fetcher).toHaveBeenCalledTimes(2);
 });
