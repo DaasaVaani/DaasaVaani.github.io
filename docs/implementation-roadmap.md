@@ -119,7 +119,9 @@ and corrupt-byte cases retain literal unaffected reads. Isolated readiness
 evaluation (`evaluateActiveSnapshotReadiness`, `evaluateListLyricReadiness`) and
 same-version item repair (`repairActiveSnapshotItems`, `repairObject`), and
 bounded-concurrency transfer scheduling with progress accounting and atomic
-activation/removal (`prepareAndActivateSnapshot`, `removeOfflineSnapshot`) are
+activation/removal (`prepareAndActivateSnapshot`, `removeOfflineSnapshot`), plus
+an isolated lifecycle controller (`offline-controller.ts`) managing consent,
+progress, cancel/resume, repair, removal, and version-pinned reads are
 implemented as isolated prerequisites without live UI or automatic background repair.
 Physical admission no longer globally rejects otherwise valid metadata because
 one payload is short, oversized or non-Blob; actual reads and reuse reject that
