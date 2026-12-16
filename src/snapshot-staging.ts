@@ -11,10 +11,20 @@ import type {
   SnapshotCandidate, SnapshotTransferLimits, SnapshotTransferPlan, SnapshotValidationLimits,
 } from "./snapshot-validation";
 
+export interface SnapshotTransferProgress {
+  completedArtifacts: number;
+  totalArtifacts: number;
+  verifiedEncodedBytes: number;
+  totalEncodedBytes: number;
+  attempts: number;
+  reservedEncodedBytes: number;
+}
 export interface SnapshotStagingOptions {
   publicationBaseUrl: string;
   transferLimits: SnapshotTransferLimits;
   attemptOptions: SnapshotAttemptOptions;
+  concurrency?: number;
+  onProgress?: (progress: SnapshotTransferProgress) => void;
 }
 export interface SnapshotStagingResult {
   transfer: SnapshotTransferPlan;
@@ -42,14 +52,23 @@ function publicationBase(value: string) {
 
 function captureStagingInputs(input: SnapshotStagingOptions, budget: SnapshotAttemptBudget, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  if (!input || Object.keys(input).sort().join(",") !== "attemptOptions,publicationBaseUrl,transferLimits" ||
-      !(budget instanceof SnapshotAttemptBudget)) {
+  const allowedKeys = new Set(["attemptOptions", "publicationBaseUrl", "transferLimits", "concurrency", "onProgress"]);
+  const keys = input ? Object.keys(input) : [];
+  if (!input || !keys.includes("attemptOptions") || !keys.includes("publicationBaseUrl") || !keys.includes("transferLimits") ||
+      keys.some(key => !allowedKeys.has(key)) || !(budget instanceof SnapshotAttemptBudget)) {
     throw new ContentError("invalid", "Explicit staging options and a shared attempt budget are required");
+  }
+  const concurrency = input.concurrency ?? 1;
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 16) {
+    throw new ContentError("invalid", "Transfer concurrency must be a safe integer between 1 and 16");
+  }
+  if (input.onProgress !== undefined && typeof input.onProgress !== "function") {
+    throw new ContentError("invalid", "Transfer progress callback must be a function");
   }
   const base = publicationBase(input.publicationBaseUrl);
   const attemptOptions = captureSnapshotAttemptOptions(input.attemptOptions);
   const transferLimits = captureSnapshotTransferLimits(input.transferLimits);
-  return { base, attemptOptions, transferLimits };
+  return { base, attemptOptions, transferLimits, concurrency, onProgress: input.onProgress };
 }
 function captureStagingCandidate(candidate: SnapshotCandidate) {
   const plan = candidate.plan(), metadata = candidate.metadataObjects();
@@ -60,7 +79,7 @@ async function stageUnderWriter(store: Pick<ContentStore, "snapshot">, writer: C
   admitted: ReturnType<typeof captureStagingCandidate>, inputs: ReturnType<typeof captureStagingInputs>,
   budget: SnapshotAttemptBudget, signal?: AbortSignal): Promise<SnapshotStagingResult> {
     const { candidate, plan, metadata } = admitted;
-    const { base, attemptOptions, transferLimits } = inputs;
+    const { base, attemptOptions, transferLimits, concurrency, onProgress } = inputs;
     const before = await store.snapshot();
     if (before.control.target) {
       const target = before.control.target.reference;
@@ -100,28 +119,66 @@ async function stageUnderWriter(store: Pick<ContentStore, "snapshot">, writer: C
       throw new ContentError("capacity", "The complete selected transfer cannot fit the remaining attempt reservations");
     }
     await writer.phase("downloading");
-    let attempts = 0, reservedEncodedBytes = 0;
-    for (const [index, artifact] of transfer.artifacts.entries()) {
-      signal?.throwIfAborted();
-      const request = requests[index];
-      if (!request) throw new ContentError("invalid", "Selected artifact has no captured HTTP identity");
-      const result = await fetchSnapshotWithRetries(request, attemptOptions, signal, budget);
-      attempts += result.attempts;
-      reservedEncodedBytes += result.reservedEncodedBytes;
-      signal?.throwIfAborted();
-      if (artifact.kind === "object") await writer.putObject(artifact.sha256, result.bytes);
-      else {
-        const members = await candidate.admitBundle(artifact.sha256, result.bytes, {
-          maxBundleMembers: transferLimits.maxBundleMembers, maxBundleEncodedBytes: transferLimits.maxBundleEncodedBytes,
-        }, signal);
-        for (const member of members) {
-          signal?.throwIfAborted();
-          if (!verified.has(member.sha256)) {
-            await writer.putObject(member.sha256, member.bytes);
-            verified.add(member.sha256);
+    let attempts = 0, reservedEncodedBytes = 0, completedArtifacts = 0, verifiedEncodedBytes = 0;
+    const totalArtifacts = transfer.artifacts.length, totalEncodedBytes = transfer.plan.transferEncodedBytes;
+    onProgress?.({ completedArtifacts: 0, totalArtifacts, verifiedEncodedBytes: 0, totalEncodedBytes, attempts: 0, reservedEncodedBytes: 0 });
+    const workerAbort = new AbortController();
+    const abortListener = () => workerAbort.abort(signal?.reason);
+    signal?.addEventListener("abort", abortListener, { once: true });
+    let nextIndex = 0;
+    let commitChain = Promise.resolve();
+    const enqueueCommit = (task: () => Promise<void>) => {
+      const next = commitChain.then(task, task);
+      commitChain = next.catch(() => {});
+      return next;
+    };
+    try {
+      const workerCount = Math.min(concurrency, requests.length);
+      await Promise.all(Array.from({ length: workerCount }, async () => {
+        for (;;) {
+          const index = nextIndex++;
+          if (index >= transfer.artifacts.length) return;
+          workerAbort.signal.throwIfAborted();
+          const artifact = transfer.artifacts[index]!, request = requests[index];
+          if (!request) throw new ContentError("invalid", "Selected artifact has no captured HTTP identity");
+          const result = await fetchSnapshotWithRetries(request, attemptOptions, workerAbort.signal, budget);
+          workerAbort.signal.throwIfAborted();
+          let members: Awaited<ReturnType<SnapshotCandidate["admitBundle"]>> | undefined;
+          if (artifact.kind !== "object") {
+            members = await candidate.admitBundle(artifact.sha256, result.bytes, {
+              maxBundleMembers: transferLimits.maxBundleMembers, maxBundleEncodedBytes: transferLimits.maxBundleEncodedBytes,
+            }, workerAbort.signal);
           }
+          await enqueueCommit(async () => {
+            workerAbort.signal.throwIfAborted();
+            if (artifact.kind === "object") {
+              await writer.putObject(artifact.sha256, result.bytes);
+              verified.add(artifact.sha256);
+            } else if (members) {
+              for (const member of members) {
+                workerAbort.signal.throwIfAborted();
+                if (!verified.has(member.sha256)) {
+                  await writer.putObject(member.sha256, member.bytes);
+                  verified.add(member.sha256);
+                }
+              }
+            }
+            attempts += result.attempts;
+            reservedEncodedBytes += result.reservedEncodedBytes;
+            completedArtifacts += 1;
+            verifiedEncodedBytes += artifact.encodedBytes;
+            onProgress?.({
+              completedArtifacts, totalArtifacts, verifiedEncodedBytes,
+              totalEncodedBytes, attempts, reservedEncodedBytes,
+            });
+          });
         }
-      }
+      }));
+    } catch (reason) {
+      workerAbort.abort(reason);
+      throw reason;
+    } finally {
+      signal?.removeEventListener("abort", abortListener);
     }
     signal?.throwIfAborted();
     await writer.phase("paused");
@@ -149,6 +206,40 @@ export async function resumeSnapshotTransfer(store: Pick<ContentStore, "snapshot
     const admitted = captureStagingCandidate(candidate);
     const staged = await stageUnderWriter(store, writer, admitted, inputs, budget, signal);
     return { candidate, staged };
+  }, signal);
+}
+
+export async function prepareAndActivateSnapshot(
+  store: Pick<ContentStore, "snapshot" | "withWriter">,
+  expected: ExpectedContent,
+  candidate: SnapshotCandidate,
+  validationLimits: SnapshotValidationLimits,
+  input: SnapshotStagingOptions,
+  budget: SnapshotAttemptBudget,
+  signal?: AbortSignal,
+): Promise<{ staged: SnapshotStagingResult; collected: { removed: ContentReference[]; deferred: ContentReference[] } }> {
+  const inputs = captureStagingInputs(input, budget, signal);
+  const limits = captureSnapshotValidationLimits(validationLimits);
+  const admitted = captureStagingCandidate(candidate);
+  return store.withWriter(expected, async writer => {
+    const staged = await stageUnderWriter(store, writer, admitted, inputs, budget, signal);
+    await writer.activate(async (plan, read) => {
+      const resumed = await resumeSnapshot(plan, read, limits, signal);
+      await resumed.validate(plan, read, signal);
+    });
+    const collected = await writer.collect();
+    return { staged, collected };
+  }, signal);
+}
+
+export async function removeOfflineSnapshot(
+  store: Pick<ContentStore, "withWriter">,
+  expected: ExpectedContent,
+  signal?: AbortSignal,
+) {
+  return store.withWriter(expected, async writer => {
+    await writer.remove();
+    return writer.collect();
   }, signal);
 }
 

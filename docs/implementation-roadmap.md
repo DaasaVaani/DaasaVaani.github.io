@@ -117,9 +117,10 @@ now reports specific bad/missing/unsupported/identity-conflicting items without
 deactivating independently verified content. Actual offline item-row eviction
 and corrupt-byte cases retain literal unaffected reads. Isolated readiness
 evaluation (`evaluateActiveSnapshotReadiness`, `evaluateListLyricReadiness`) and
-same-version item repair (`repairActiveSnapshotItems`, `repairObject`) now
-evaluate active/list lyric readiness and repair missing or corrupt objects for
-the pinned active version without live UI or automatic background repair.
+same-version item repair (`repairActiveSnapshotItems`, `repairObject`), and
+bounded-concurrency transfer scheduling with progress accounting and atomic
+activation/removal (`prepareAndActivateSnapshot`, `removeOfflineSnapshot`) are
+implemented as isolated prerequisites without live UI or automatic background repair.
 Physical admission no longer globally rejects otherwise valid metadata because
 one payload is short, oversized or non-Blob; actual reads and reuse reject that
 object before materialization, while schema/receipt validation remains strict.
